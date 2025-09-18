@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
 )
 
 import Classification
-from trainingUI import myDL, myDL_callbacks, get_available_trainings
+from trainingUI import myDL, myDL_callbacks
 
 
 class EvaluationSignals(QObject):

@@ -25,23 +25,27 @@ def recipe_dir():
     latest_folder = None
     max_number = -1
 
-    # find the latest Recipe_x folder
-    for folder in os.listdir(recipe_root):
-        match = re.match(r"Recipe_(\d+)", folder)
-        if match:
-            num = int(match.group(1))
-            if num > max_number:
-                max_number = num
-                latest_folder = folder
+    if not os.path.exists(recipe_root):
+        os.makedirs(recipe_root)
+        return []
+    else:
+        # find the latest Recipe_x folder
+        for folder in os.listdir(recipe_root):
+            match = re.match(r"Recipe_(\d+)", folder)
+            if match:
+                num = int(match.group(1))
+                if num > max_number:
+                    max_number = num
+                    latest_folder = folder
 
-    if not latest_folder:
-        return None, None, None
+        if not latest_folder:
+            return None, None, None
 
-    latest_path = os.path.join(recipe_root, latest_folder)
+        latest_path = os.path.join(recipe_root, latest_folder)
 
-    print(f"latest_path : {latest_path}")
+        print(f"latest_path : {latest_path}")
 
-    return latest_path
+        return latest_path
 
 
 def get_latest_crop_template_size():

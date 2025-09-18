@@ -18,7 +18,7 @@ class serverMain(QWidget):
 
         # server
         if self.server is None:
-            self.server = MyServer('10.3.226.86', 1234)
+            self.server = MyServer('192.168.10.46', 1234)
 
         print("Server started.")
 

@@ -26,16 +26,13 @@ class ObjectDetector:
         self.model = None
         self.label_map = {}
         self.get_latest_model()
-        self.latest_model()
+
 
     def get_latest_model(self):
         """Load model + label_map.json + recipe.json from the recipe folder."""
         global model_path, label_path, recipe_path, crop_path
         try:
-            recipes = recipe_dir()  # your fixed recipe directory
-            if not os.path.exists(recipes):
-                print("[WARN] Recipe folder not found")
-                return
+            recipes = recipe_dir()  # fixed recipe directory
 
             # Define expected files inside the recipe folder
             model_path = "myModelCheckpoint.pth"
@@ -53,16 +50,13 @@ class ObjectDetector:
             else:
                 print(f"[INFO] Loaded recipe setup from {recipes}")
 
+            self.latest_model(model_path, label_path)
+
         except Exception as e:
             print(f"[ERROR] get_latest_model failed: {e}")
+            return
 
-    def latest_model(self):
-        # --- Find latest recipe folder ---
-        latest_recipe = recipe_dir()
-
-        # --- Paths ---
-        label_path = os.path.join(latest_recipe, "label_map.json")
-
+    def latest_model(self, model_path, label_path):
         # --- Load model (PyTorch .pth) ---
         if os.path.exists(model_path):
             try:
@@ -101,7 +95,7 @@ class ObjectDetector:
             print("[WARN] label_map.json not found in latest recipe")
             self.label_map = {}
 
-        print(f"[INFO] Using recipe: {latest_recipe}")
+        # print(f"[INFO] Using recipe: {latest_recipe}")
         print(f"[INFO] Label map keys: {list(self.label_map.keys())[:10]}")
         return True
 

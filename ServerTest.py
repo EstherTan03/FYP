@@ -14,6 +14,7 @@ class MyServer(QObject):
         super().__init__(parent)
         self.addr = addr
         self.port = port
+        self.conn = None
 
         thread = threading.Thread(target=self.CreateServer, daemon=True)
         thread.start()
@@ -81,6 +82,7 @@ if __name__ == "__main__":
     print(f"Executing: {__file__}")
     # 192.168.10.41
     # 192.168.2.193
-    myServer = MyServer('10.3.226.86', 1234)
+    # 10.3.226.86
+    myServer = MyServer('192.168.10.46', 1234)
     while True:
         time.sleep(1)
