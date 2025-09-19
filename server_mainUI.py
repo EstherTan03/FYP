@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QPushButton, QTab
     QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QComboBox, QApplication, QMainWindow
 
 from ServerTest import MyServer
+import mainUI
 
 
 class serverMain(QWidget):
@@ -18,7 +19,7 @@ class serverMain(QWidget):
 
         # server
         if self.server is None:
-            self.server = MyServer('192.168.10.46', 1234)
+            self.server = MyServer('192.168.2.124', 6032)
 
         print("Server started.")
 
@@ -48,6 +49,7 @@ class serverMain(QWidget):
         setup_btn = QPushButton("Setup")
 
         start_btn.clicked.connect(self.start_button_clicked)
+        setup_btn.clicked.connect(self.setup_button_clicked)
 
         # Make buttons bigger
         start_btn.setMinimumHeight(50)
@@ -118,33 +120,6 @@ class serverMain(QWidget):
                 # 1️⃣ First send
                 msg = f"AB,1,47,1,{bowing_id},\r\n"
                 self.server.send_message(msg)
-                print("Sent command:", msg)
-
-                # 2️⃣ Wait for client reply (blocking read from connection)
-                if self.server.conn:
-                    data = self.server.conn.recv(1024)  # wait for reply
-                    if data:
-                        reply_in = data.decode().strip()
-                        print("Received from client:", reply_in)
-
-                        # 3️⃣ Parse and respond
-                        if reply_in.startswith("AB,1,47"):
-                            parts = reply_in.split(",")
-                            if len(parts) >= 5:
-                                seq_plus = parts[3]  # SEQ+1
-                                seq = parts[4]  # SEQ
-                                a_values = parts[5:] if len(parts) > 5 else []
-
-                                # Build response
-                                reply_out = f"AB,1,45,{seq},{','.join(a_values)}\r\n"
-                                self.server.send_message(reply_out)
-                                print("Sent response:", reply_out)
-                            else:
-                                print("Invalid client reply format")
-                        else:
-                            print("Unexpected reply format")
-                    else:
-                        print("No reply received from client")
 
         except Exception as e:
             print("Error:", e)
@@ -167,8 +142,13 @@ class serverMain(QWidget):
             return
         selected_recipe = self.recipe_dropdown.currentText()
         full_path = os.path.join(base, selected_recipe)
+        print("\n")
         print("User selected recipe:", full_path)
         # 🔹 Now you can set `recipe_path` and `crop_path` here
+
+    def setup_button_clicked(self):
+        """Handle when user clicks setup button"""
+        mainUI.main()
 
 
 class ImageViewer(QGraphicsView):

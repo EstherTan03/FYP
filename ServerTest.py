@@ -14,7 +14,6 @@ class MyServer(QObject):
         super().__init__(parent)
         self.addr = addr
         self.port = port
-        self.conn = None
 
         thread = threading.Thread(target=self.CreateServer, daemon=True)
         thread.start()
@@ -42,27 +41,23 @@ class MyServer(QObject):
                             while True:
                                 # This is a blocking call, waiting for data
                                 data = conn.recv(1024)
+
                                 print(data)
                                 msg_in = data.decode()
-                                self.messageSignal.emit(msg_in)
+
+                                # self.messageSignal.emit(msg_in)
+
                                 if not data:
                                     break
-                                conn.sendall(data)  # Echo back the received data
 
-                                # 🔹 If message is AB,1,47, reply with AB,1,45
-                                if msg_in.startswith("AB,1,47"):
-                                    parts = msg_in.split(",")
-                                    if len(parts) >= 5:
-                                        seq_plus = parts[3]  # SEQ+1
-                                        seq = parts[4]  # SEQ
-                                        a_values = parts[5:] if len(parts) > 5 else []
+                                # conn.sendall(data)  # Echo back the received data
 
-                                        reply = f"AB,1,45,{seq},{','.join(a_values)}\r\n"
-                                        try:
-                                            conn.sendall(reply.encode())
-                                            print("Sent reply:", reply.strip())
-                                        except Exception as e:
-                                            print("Error sending reply:", e)
+                                reply = self.reply_sequence(msg_in.strip())
+                                if reply:
+                                    try:
+                                        self.send_message(reply)
+                                    except Exception as e:
+                                        print("Error sending reply:", e)
                             del conn
                             del addr
                             gc.collect()
@@ -77,12 +72,27 @@ class MyServer(QObject):
             except Exception as e:
                 print("Error sending:", e)
 
+    def reply_sequence(self, msg_in: str):
+        # 🔹 If message is AB,1,47, reply with AB,1,45
+        if msg_in.startswith("AB,1,47"):
+            parts = msg_in.split(",")
+            if len(parts) >= 5:
+                # seq_plus = parts[3]  # SEQ+1
+                seq = parts[4]  # SEQ
+                print(f"sequence : {seq}")
+                a_values = parts[5:] if len(parts) > 5 else []
+
+                print(f"value : {a_values}")
+
+                reply = f"AB,1,45,{seq},{','.join(a_values)}\r\n"
+                return reply
+        return None
+
 
 if __name__ == "__main__":
     print(f"Executing: {__file__}")
     # 192.168.10.41
     # 192.168.2.193
-    # 10.3.226.86
-    myServer = MyServer('192.168.10.46', 1234)
+    myServer = MyServer('192.168.2.124', 6032)
     while True:
         time.sleep(1)
