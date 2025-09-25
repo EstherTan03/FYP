@@ -293,8 +293,8 @@ class MyTable(QTableWidget):
         self.verticalHeader().setDefaultSectionSize(20)
         # Make columns stretch to fit the table width
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        # Force horizontal header text color to black
-        self.setStyleSheet("QHeaderView::section { color: black; }")
+        # Force horizontal header text color to white
+        self.setStyleSheet("QHeaderView::section { color: white; }")
         # Make table height fit to total_height
         total_height = self.horizontalHeader().height()
         for row in range(self.rowCount()):

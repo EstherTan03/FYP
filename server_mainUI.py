@@ -4,7 +4,7 @@ import sys
 
 from PyQt6.QtCore import pyqtSignal, QPointF, Qt
 from PyQt6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QPushButton, QTableWidget, QHeaderView, QLabel, \
-    QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QComboBox, QApplication, QMainWindow
+    QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QComboBox, QApplication, QMainWindow, QMessageBox
 
 from ServerTest import MyServer
 import mainUI
@@ -74,7 +74,7 @@ class serverMain(QWidget):
         self.roi_table.setHorizontalHeaderLabels(
             ["No.", "X", "Y", "Local Score", "Class", "AI Score"]
         )
-        self.roi_table.setStyleSheet("QHeaderView::section { color: black; }")
+        self.roi_table.setStyleSheet("QHeaderView::section { color: white; }")
         header = self.roi_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.roi_table.verticalHeader().setVisible(False)
@@ -94,35 +94,34 @@ class serverMain(QWidget):
             # Get selected recipe
             selected_recipe = self.recipe_dropdown.currentText()
             if not selected_recipe:
-                print("No recipe selected.")
+                QMessageBox.warning(self, "Warning", "No recipe selected.")
                 return
 
             # Build path to recipe.json
             recipe_path = os.path.join("recipe", selected_recipe, "recipe.json")
             if not os.path.exists(recipe_path):
-                print(f"recipe.json not found in {recipe_path}")
+                QMessageBox.warning(self, "Warning", f"recipe.json not found in {recipe_path}")
                 return
 
             # Read JSON
             with open(recipe_path, "r") as f:
                 data = json.load(f)
 
-            # Extract bowing_id
+            # Bowing_id
             bowing_id = data.get("bowing_id")
-            if bowing_id is None:
-                print("bowing_id not found in recipe.json")
+
+            # Check server connection
+            if not self.server or not self.server.is_connected:
+                QMessageBox.critical(self, "Connection Error", "Not connected to server.")
                 return
 
+            # Build and send message
+            msg = f"AB,1,47,1,{bowing_id},\r\n"
+            self.server.send_message(msg)
             print(f"bowing_id: {bowing_id}")
 
-            # Send TCP command using bowing_id
-            if self.server:
-                # 1️⃣ First send
-                msg = f"AB,1,47,1,{bowing_id},\r\n"
-                self.server.send_message(msg)
-
         except Exception as e:
-            print("Error:", e)
+            QMessageBox.critical(self, "Error", str(e))
 
     def load_recipes(self):
         """Populate dropdown with all recipe folders"""
@@ -148,7 +147,8 @@ class serverMain(QWidget):
 
     def setup_button_clicked(self):
         """Handle when user clicks setup button"""
-        mainUI.main()
+        self.new_window = mainUI.MainWindow()
+        self.new_window.showMaximized()
 
 
 class ImageViewer(QGraphicsView):

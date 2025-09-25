@@ -287,7 +287,7 @@ class ShowResult(QWidget):
         self.roi_table = QTableWidget(0, 6)
         self.roi_table.setHorizontalHeaderLabels(
             ["No.", "X", "Y", "Local Score", "Class", "AI Score"])
-        self.roi_table.setStyleSheet("QHeaderView::section { color: black; }")
+        self.roi_table.setStyleSheet("QHeaderView::section { color: white; }")
         header = self.roi_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.roi_table.verticalHeader().setVisible(False)
