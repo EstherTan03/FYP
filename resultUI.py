@@ -1,24 +1,21 @@
+import json
 import os
-import shutil
+from functools import partial
 
 import cv2
-
+import numpy as np
 import torch
 import torch.nn.functional as F
-
 from PyQt6.QtCore import Qt, pyqtSignal, QPointF
-from PyQt6.QtGui import QPixmap, QPainter, QPen, QImage
+from PyQt6.QtGui import QPixmap, QImage
 from PyQt6.QtWidgets import QWidget, QPushButton, QHBoxLayout, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, \
     QTableWidgetItem, QFileDialog, QLabel, QHeaderView, QTableWidget, QVBoxLayout
-
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
-from functools import partial
-import json
-import numpy as np
-
+import Classification
 from generate_datasetUI import recipe_dir
+from trainingUI import myDL
 
 
 class ObjectDetector:
@@ -26,7 +23,31 @@ class ObjectDetector:
         self.model = None
         self.label_map = {}
         self.get_latest_model()
+        self.pred_class = None
+        self.pred_score = None
+        self.predictions = []
 
+    def callback(self, arg: Classification.Payload):
+        event = arg.event
+        features = arg.features
+
+        if event == Classification.Event.inference_result:
+            self.show_result(features)
+
+    def show_result(self, features: dict):
+        # Extract values
+        for key, item in features.items():
+            match key:
+                case Classification.Feature.pred_class:
+                    self.pred_class = item
+                case Classification.Feature.pred_score:
+                    self.pred_score = item
+
+        # Store result
+        self.predictions.append({
+            "pred_class": self.pred_class,
+            "pred_score": self.pred_score
+        })
 
     def get_latest_model(self):
         """Load model + label_map.json + recipe.json from the recipe folder."""
@@ -100,6 +121,7 @@ class ObjectDetector:
         return True
 
     def detect_and_crop_with_scores(self, image_path):
+        myDL.setCallback(self.callback)
         """Return list of (x,y,w,h, local_score, label, ai_score)."""
         print(f"imgp: {image_path}")
         print(f"crpp: {crop_path}")
@@ -166,8 +188,6 @@ class ObjectDetector:
 
         # --- Classify each ROI ---
         for i, (x1, y1, x2, y2, local_score) in enumerate(kept):
-            label = "Unknown"
-            ai_score = None
 
             if self.model is not None:
                 try:
@@ -205,10 +225,8 @@ class ObjectDetector:
 
                 except Exception as e:
                     print(f"[WARN] predict failed for ROI {i}: {e}")
-                    ai_score = None
-                    label = "Unknown"
 
-            final_rois.append((x1, y1, width, height, local_score, label, ai_score))
+            final_rois.append((x1, y1, width, height, self.pred_class, self.pred_score))
             print(f"final : {final_rois}")
 
         return final_rois
@@ -284,9 +302,10 @@ class ShowResult(QWidget):
         left.addWidget(self.thumbnail)
 
         right = QVBoxLayout()
-        self.roi_table = QTableWidget(0, 6)
+        self.roi_table = QTableWidget(0, 5)
         self.roi_table.setHorizontalHeaderLabels(
-            ["No.", "X", "Y", "Local Score", "Class", "AI Score"])
+            ["No.", "X", "Y", "Predicted Class", "Predicted Score"]
+        )
         self.roi_table.setStyleSheet("QHeaderView::section { color: white; }")
         header = self.roi_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -316,48 +335,27 @@ class ShowResult(QWidget):
         self.viewer.updateImage(draw_rois_on_pixmap(pixmap, rois))
         self.update_table(rois)
 
-    # def update_table(self, rois):
-    #     print("Updating table with", len(rois), "ROIs")  # Debug
-    #     self.roi_table.clearContents()
-    #     self.roi_table.setRowCount(0)
-    #     self.roi_table.setColumnCount(6)
-    #     self.roi_table.setHorizontalHeaderLabels(
-    #         ["No.", "X", "Y", "Local Score", "Class", "AI Score"])
-    #
-    #     for i, (x, y, w, h, local_score, label, ai_score) in enumerate(rois):
-    #         row_data = [i + 1, x, y, f"{local_score:.2f}", label, f"{ai_score:.2f}"]
-    #         self.roi_table.insertRow(i)
-    #         for j, val in enumerate(row_data):
-    #             item = QTableWidgetItem(str(val))
-    #             item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-    #             self.roi_table.setItem(i, j, item)
-    #
-    #     self.roi_table.viewport().update()
-
     def update_table(self, rois):
         print("Updating table with", len(rois), "ROIs")  # Debug
         self.roi_table.clearContents()
         self.roi_table.setRowCount(0)
-        self.roi_table.setColumnCount(6)
+        self.roi_table.setColumnCount(5)
         self.roi_table.setHorizontalHeaderLabels(
-            ["No.", "X", "Y", "Local Score", "Class", "AI Score"]
+            ["No.", "X", "Y", "Predicted Class", "Predicted Score"]
         )
 
-        for i, (x, y, w, h, local_score, label, ai_score) in enumerate(rois):
+        for i, (x, y, w, h, pred_class, pred_score) in enumerate(rois):
             # 🔹 Safely cast NumPy scalars to Python
             x = int(x)
             y = int(y)
-            local_score = float(local_score)
-            ai_score = float(ai_score) if ai_score is not None else None
-            label = str(label)
+
 
             row_data = [
                 i + 1,
                 x,
                 y,
-                f"{local_score:.2f}",
-                label,
-                f"{ai_score:.2f}" if ai_score is not None else ""
+                pred_class,
+                pred_score,
             ]
 
             self.roi_table.insertRow(i)

@@ -4,23 +4,25 @@ import time
 import cv2
 import numpy as np
 
+
 def get_C(arg, c=None):
     # arg [B,G,R]
     if c == 'B':
-        C = arg[:,:,0]*2 - arg[:,:,1] - arg[:,:,2]
+        C = arg[:, :, 0] * 2 - arg[:, :, 1] - arg[:, :, 2]
         return C
     elif c == 'G':
-        C = arg[:,:,1]*2 - arg[:,:,0] - arg[:,:,2]
+        C = arg[:, :, 1] * 2 - arg[:, :, 0] - arg[:, :, 2]
         return C
     elif c == 'R':
-        C = arg[:,:,2]*2 - arg[:,:,0] - arg[:,:,1]
+        C = arg[:, :, 2] * 2 - arg[:, :, 0] - arg[:, :, 1]
         return C
     else:
         return False
 
+
 img_array = cv2.imread("Dataset2/Train/A/A_43.bmp")  # Loads as BGR by default
 normal_gray = cv2.imread("Dataset2/Train/A/A_43.bmp", cv2.IMREAD_GRAYSCALE)
-normal_red = img_array[:,:,2]
+normal_red = img_array[:, :, 2]
 
 # gray = cv2.imread("Dataset2/Train/A/A_43.bmp", cv2.IMREAD_GRAYSCALE)
 #
@@ -58,10 +60,10 @@ R = get_C(my_array, 'R')
 R_min = np.min(R)
 R_max = np.max(R)
 print(f"min: {R_min}, max: {R_max}")
-cst = 255/(R_max-R_min)
+cst = 255 / (R_max - R_min)
 print(cst)
 
-R1 = (R - R_min)*cst
+R1 = (R - R_min) * cst
 R2 = R1.astype(np.uint8)
 print(R2.dtype)
 
@@ -94,9 +96,8 @@ for i in range(1, num_labels):
             angle = angle - 90
         print(f"angle rectify: {angle}")
 
-
         # rgb = cv2.cvtColor(R2, cv2.COLOR_GRAY2BGR)
-        cv2.drawContours(img_array, contours, 0, [0,255,0], 1)
+        cv2.drawContours(img_array, contours, 0, [0, 255, 0], 1)
 
         # cv2.imshow("Components", rgb)
         # cv2.waitKey(0)
@@ -107,5 +108,3 @@ for i in range(1, num_labels):
         cv2.imwrite("Output Image/normal_red.bmp", normal_red)
 
         break
-
-

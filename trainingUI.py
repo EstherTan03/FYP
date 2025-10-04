@@ -15,20 +15,8 @@ from PyQt6.QtWidgets import (
 from generate_datasetUI import get_current_session_folder, recipe_dir
 
 import Classification
-from Classification import Model
 
 myDL = Classification.MyDeepLearning()
-
-myDL_callbacks = []  # global list of callbacks
-
-
-def controller(payload):
-    for cb in myDL_callbacks:
-        cb(payload)
-
-
-myDL.callback = controller
-
 
 def get_available_trainings():
     if not os.path.exists("training"):
@@ -63,7 +51,7 @@ class TrainingPage(QWidget):
 
         self.label_map = {}
         self.datasets = {}
-        myDL_callbacks.append(self.callback)
+        myDL.setCallback(self.callback)
 
         self.training_name = None
         self.right_splitter = None
@@ -151,8 +139,8 @@ class TrainingPage(QWidget):
         split_row = QHBoxLayout()
         split_row.addWidget(QLabel("Split:"))
         self.split_combo = QComboBox()
-        # self.split_combo.addItems(get_available_splits())
-        self.split_combo.addItems([r"Dataset", r"Dataset2"])
+        self.split_combo.addItems(get_available_splits())
+        # self.split_combo.addItems([r"Dataset", r"Dataset2"])
         self.split_combo.setStyleSheet("background-color: #252526; color: white;")
         split_row.addWidget(self.split_combo)
         right_config.addLayout(split_row)
@@ -161,7 +149,7 @@ class TrainingPage(QWidget):
         model_row = QHBoxLayout()
         model_row.addWidget(QLabel("Model:"))
         self.model_combo = QComboBox()
-        self.model_combo.addItems([name[0] + name[1:] for name in Model.names])
+        self.model_combo.addItems([name[0] + name[1:] for name in Classification.Model.names])
         # self.model_combo.addItems(["mobileNetV3", "efficientNetV2"])
         self.model_combo.setStyleSheet("background-color: #252526; color: white;")
         model_row.addWidget(self.model_combo)
@@ -194,6 +182,11 @@ class TrainingPage(QWidget):
 
         # place in left_config at bottom-left
         right_config.addStretch()  # pushes button to bottom
+
+        # === Add text box above buttons ===
+        # status text (no outline box)
+        self.status_label = QLabel("Training status will appear here...")
+        right_config.addWidget(self.status_label)
 
         start_layout = QHBoxLayout()
 
@@ -308,13 +301,16 @@ class TrainingPage(QWidget):
 
         if event == Classification.Event.training_results:
             self.plot_chart(features)
+            self.status_label.setText("Training...")
         elif event == Classification.Event.training_paused:
             self.pause_resume_btn.setText("Resume")
             self.pause_resume_btn.setStyleSheet("background-color: yellow; color: black;")
         elif event == Classification.Event.training_resumed:
             self.pause_resume_btn.setText("Pause")
             self.pause_resume_btn.setStyleSheet("background-color: blue; color: black;")
+            self.status_label.setText("Resume")
         elif event == Classification.Event.process_done:
+            self.status_label.setText("Pause")
             for key, item in arg.features.items():
                 if key == Classification.Feature.exception:
                     print(f"Message: {item}")
@@ -364,11 +360,13 @@ class TrainingPage(QWidget):
         QApplication.processEvents()
 
     def start_training(self):
-        if not myDL.createModel(self.split_combo.currentText(), self.model_combo.currentText(),
+        self.status_label.setText("Wait for the setup")
+        split_name = "split/" + self.split_combo.currentText()
+        if not myDL.createModel(split_name, self.model_combo.currentText(),
                                 int(self.epoch_input.text()), float(self.lr_input.text())):
             print("cannot work")
         else:
-            myDL.createModel(self.split_combo.currentText(), self.model_combo.currentText(),
+            myDL.createModel(split_name, self.model_combo.currentText(),
                              int(self.epoch_input.text()), float(self.lr_input.text()))
 
     def pauseButtonClicked(self):
@@ -381,7 +379,33 @@ class TrainingPage(QWidget):
                 print("Message: Training is not started.")
 
     def stopButtonClicked(self):
-        myDL.saveModel("myModelCheckpoint")
+        self.status_label.setText("Done")
+        self.stop_btn.setStyleSheet("background-color: red; color: black;")
+
+        training_name = self.training_name.text().strip()
+        if not training_name:
+            training_name = "Training_" + str(len(get_available_trainings()) + 1).zfill(3)
+
+        # --- Save into training folder ---
+        training_dir = os.path.join("training", training_name)
+        os.makedirs(training_dir, exist_ok=True)
+        model_path = os.path.join(training_dir, "model_checkpoint")
+
+        myDL.saveModel(model_path)  # save training model here
+        print(f"Training model saved at: {model_path}")
+
+        # --- Copy inference folder from split ---
+        split_name = self.split_combo.currentText()
+        source_inference = os.path.join("split", split_name, "Inference")
+        target_inference = os.path.join(training_dir, "Inference")
+
+        if os.path.exists(source_inference):
+            if os.path.exists(target_inference):
+                shutil.rmtree(target_inference)  # remove old if exists
+            shutil.copytree(source_inference, target_inference)
+            print(f"Inference folder copied to: {target_inference}")
+        else:
+            print(f"Message: Folder named 'Inference' was not found in split/{split_name}")
 
         if not myDL.endTraining():
             print("Message: Training is not started.")
@@ -477,9 +501,9 @@ class TrainingPage(QWidget):
             val_n = int(n * validation_pct)
 
             split_sets = {
-                "training": images[:train_n],
-                "validation": images[train_n:train_n + val_n],
-                "evaluation": images[train_n + val_n:]
+                "Train": images[:train_n],
+                "Validate": images[train_n:train_n + val_n],
+                "Inference": images[train_n + val_n:]
             }
 
             label_map_json["class_indices"][class_name] = class_idx
@@ -504,11 +528,11 @@ class TrainingPage(QWidget):
 
         QMessageBox.information(self, "Split Created", f"Split saved to {output_root}")
 
-        # # --- **Fix: update split name field and combo box** ---
-        # self.split_name_field.setText(self.get_next_split_name())  # update for next split
-        # self.split_combo.clear()
-        # self.split_combo.addItems(get_available_splits())
-        # self.split_combo.setCurrentText(split_name)  # optionally select the one just created
+        # --- **Fix: update split name field and combo box** ---
+        self.split_name_field.setText(self.get_next_split_name())  # update for next split
+        self.split_combo.clear()
+        self.split_combo.addItems(get_available_splits())
+        self.split_combo.setCurrentText(split_name)  # optionally select the one just created
 
     def get_next_split_name(self):
         split_dir = "split"

@@ -11,19 +11,17 @@ from torchvision import datasets, transforms, models
 from torch.utils.data import DataLoader
 from FileChecker import FileChecker
 
-
 # "Aethergus" project name
 
 class Event(Enum):
-    call_end_training = 100
-    call_pause_resume = 101
-    training_paused = 102
-    training_resumed = 103
-    training_results = 104
-    inference_result = 105
+    call_end_training   = 100
+    call_pause_resume   = 101
+    training_paused     = 102
+    training_resumed    = 103
+    training_results    = 104
+    inference_result    = 105
 
     process_done = 900
-
 
 class Feature(Enum):
     # Training graphs:
@@ -46,34 +44,30 @@ class Feature(Enum):
     # Exception
     exception = 900
 
-
 class Model:
-    names = ["mobileNetV3", "efficientNetV2"]
-
+    names = ["mobileNetV3","efficientNetV2"]
     @staticmethod
     def mobileNetV3():
         return Model.names[0]
-
     @staticmethod
     def efficientNetV2():
         return Model.names[1]
-
 
 @dataclass
 class Payload:
     event: Event
     features: dict
 
-
 class MyDeepLearning(QObject):
+
     sendSignal: queue.Queue[Payload] = queue.Queue()
     receivedSignal = pyqtSignal(Payload)
 
-    def __init__(self, callback=None):
+    def __init__(self):
         super().__init__(None)
 
         # Callback and threading
-        self.callback = callback
+        self.callback = None
         self.receivedSignal.connect(self.__callback)
         self.thread = threading.Thread()
 
@@ -97,8 +91,14 @@ class MyDeepLearning(QObject):
         self.profile6 = []
         self.profile7 = []
 
+    def setCallback(self, callback):
+        self.receivedSignal.disconnect(self.__callback)
+        self.callback = callback
+        self.receivedSignal.connect(self.__callback)
+
     def __callback(self, payload: Payload):
         if payload.event == Event.process_done:
+            print("Done")
             self.thread.join()
             print(f"alive: {self.thread.is_alive()}")
         if self.callback is not None:
@@ -110,17 +110,15 @@ class MyDeepLearning(QObject):
             parameters = {"path": path, "model_name": model_name, "epoch": init_epoch, "lr": lr}
             self.thread = threading.Thread(target=self.__createModel, kwargs=parameters, daemon=True)
             self.thread.start()
-            return True  # Created successfully
-        else:
-            return False  # Instance is busy
+            return True     # Created successfully
+        else: return False  # Instance is busy
 
     def inferenceFromFile(self, path: str):
         if not self.thread.is_alive():
-            self.thread = threading.Thread(target=self.__inferenceFromFile, kwargs={"path": path}, daemon=True)
+            self.thread = threading.Thread(target=self.__inferenceFromFile, kwargs={"path":path} ,daemon=True)
             self.thread.start()
-            return True  # Created successfully
-        else:
-            return False  # Instance is busy
+            return True     # Created successfully
+        else: return False  # Instance is busy
 
     def inferenceFromArray(self):
         pass
@@ -130,8 +128,7 @@ class MyDeepLearning(QObject):
             self.thread = threading.Thread(target=self.__saveModel, kwargs={"path": path}, daemon=True)
             self.thread.start()
             return True
-        else:
-            return False
+        else: return False
 
     # def loadModel(self, path: str):
     # if blocking:
@@ -145,22 +142,20 @@ class MyDeepLearning(QObject):
     #         return False
     #     self.sendSignal.put(Payload(event=Event.load_model, features={Feature.path: path}))
 
-    def pauseResume(self, new_epoch=0, new_lr=0):
+    def pauseResume(self, new_epoch = 0, new_lr = 0):
         # check new_epoch and new_lr range?
         if self.thread.is_alive():
             self.sendSignal.put(Payload(event=Event.call_pause_resume, features={Feature.epoch: new_epoch}))
             return True
-        else:
-            return False
+        else: return False
 
     def endTraining(self):
         if self.thread.is_alive():
             self.sendSignal.put(Payload(event=Event.call_end_training, features={}))
             return True
-        else:
-            return False
+        else: return False
 
-    @staticmethod
+    @ staticmethod
     def __getTransform(channel: str, crop_size: int, resize_size: int):
         if channel == 'L':
             print("mono")
@@ -208,8 +203,7 @@ class MyDeepLearning(QObject):
             elif model_name == Model.efficientNetV2():
                 weights = models.EfficientNet_V2_S_Weights.IMAGENET1K_V1
                 model = models.efficientnet_v2_s(weights=weights)
-            else:
-                raise ValueError(f"{model_name} is invalid.")
+            else: raise ValueError(f"{model_name} is invalid.")
 
             # 3) assign class attribute
             self.model = model
@@ -257,10 +251,10 @@ class MyDeepLearning(QObject):
             scaler = GradScaler(device="cuda")
             print("Training component done setup.")
 
-            current_epoch = 0
-            block_training = False
-            end_training = False
-            iteration = math.ceil(len(train_dataset) / bsize)
+            current_epoch   = 0
+            block_training  = False
+            end_training    = False
+            iteration       = math.ceil(len(train_dataset)/bsize)
 
             # 8) training loop
             while True:
@@ -275,12 +269,11 @@ class MyDeepLearning(QObject):
 
                         current_epoch += 1
 
-                        if current_epoch == epoch:  # last epoch
+                        if current_epoch == epoch: # last epoch
                             cancellation_token = True
 
                         t0 = time.time()
-                        train_loss, train_acc = self.__train(loader_q, loss_criterion, optimizer, scaler,
-                                                             iteration)  # returns tensor
+                        train_loss, train_acc = self.__train(loader_q, loss_criterion, optimizer, scaler, iteration)  # returns tensor
                         t1 = time.time()
                         val_loss, val_acc = self.__validate(val_loader, loss_criterion)  # returns tensor
                         t2 = time.time()
@@ -289,8 +282,8 @@ class MyDeepLearning(QObject):
                         # scheduler.step()    # Modify lr on the fly
 
                         graph_item = {Feature.running_epoch: current_epoch,
-                                      Feature.train_loss: train_loss / len(train_loader),
-                                      Feature.train_accuracy: train_acc / len(train_loader),
+                                      Feature.train_loss: train_loss/len(train_loader),
+                                      Feature.train_accuracy: train_acc/len(train_loader),
                                       Feature.valid_loss: val_loss,
                                       Feature.valid_accuracy: val_acc}
 
@@ -311,15 +304,13 @@ class MyDeepLearning(QObject):
                                 epoch = payload.features[Feature.epoch]
                                 self.receivedSignal.emit(Payload(event=Event.training_resumed, features={}))
                                 print(f"Resumed, epoch: {epoch}")
-                            else:  # To pause
-                                epoch = current_epoch + 1  # Force training to pause on the next epoch
+                            else:   # To pause
+                                epoch = current_epoch + 1   # Force training to pause on the next epoch
                         case Event.call_end_training:
-                            if block_training:
-                                break
+                            if block_training: break
                             else:
                                 epoch = current_epoch + 1  # Force training to pause on the next epoch
                                 end_training = True
-
             # training ended with no error
             # after training, how to undock the GPU RAM usage?
             self.receivedSignal.emit(Payload(event=Event.process_done, features={}))
@@ -328,9 +319,9 @@ class MyDeepLearning(QObject):
             def avg(arg: list, start=1):
                 if start != 0:
                     arg_m = arg[start:]
-                    return (sum(arg_m) / len(arg_m)) * start
+                    return (sum(arg_m)/len(arg_m))*start
                 else:
-                    return sum(arg) / len(arg)
+                    return sum(arg)/len(arg)
 
             print(f"profile2: {self.profile2}")
             print(f"profile2_avg: {avg(self.profile2)}")
@@ -340,17 +331,16 @@ class MyDeepLearning(QObject):
     def __saveModel(self, path: str):
         # 'optimizer_state_dict': self.optimizer.state_dict(),
         try:
-            if self.model is None:
-                raise ValueError("Model not initialized")
+            if self.model is None: raise ValueError("Model not initialized")
             else:
-                path = path + ".pth"
+                path = path+".pth"
                 torch.save({'model_state_dict': self.model.state_dict(),
-                            'model_name': self.model_name,
-                            'model_class': self.model_class,
-                            'channel_mode': self.channel_mode,
-                            'crop_size': self.crop_size,
-                            'resize_size': self.resize_size,
-                            }, path)
+                                'model_name'    : self.model_name,
+                                'model_class'   : self.model_class,
+                                'channel_mode'  : self.channel_mode,
+                                'crop_size'     : self.crop_size,
+                                'resize_size'   : self.resize_size,
+                                }, path)
         except Exception as e:
             self.receivedSignal.emit(Payload(event=Event.process_done, features={Feature.exception: e}))
         else:
@@ -396,7 +386,7 @@ class MyDeepLearning(QObject):
     #     # if self.device is none? init device
     #     loaded_model.to(self.device)
 
-    def __inferenceFromFile(self, path):  # Run time inference
+    def __inferenceFromFile(self, path):   # Run time inference
         # 1) check file structure and image format
         try:
             image_info = FileChecker.check(path)
@@ -439,18 +429,22 @@ class MyDeepLearning(QObject):
 
             end_time = time.time()
             print(f"Batch Inference time: {end_time - start_time}")
+            # print(f"inf_dataset{inf_dataset.imgs}")
 
             for i, (img_path, class_idx) in enumerate(inf_dataset.imgs):
                 inference_result = {Feature.filename: img_path,
                                     Feature.label: inf_dataset.classes[class_idx],
                                     Feature.pred_class: pred_class[i],
                                     Feature.pred_score: pred_score[i]}
-                self.receivedSignal.emit(Payload(event=Event.inference_result, features=inference_result))
 
+                self.receivedSignal.emit(Payload(event=Event.inference_result, features=inference_result))
+                # self.receivedSignal.emit(Payload(event=Event.inference_result, features={}))
+            print("Start 0")
             # inference ended without error
             self.receivedSignal.emit(Payload(event=Event.process_done, features={}))
+            print("Start 1")
 
-    @staticmethod
+    @ staticmethod
     def __debugLoader(loader, epoch=50):
         load_time = []
         for index in range(epoch):
@@ -535,8 +529,7 @@ class MyDeepLearning(QObject):
                 correct += (outputs.argmax(1) == labels).sum()
 
         dataset_size = len(loader.dataset)
-        return (running_loss.item() / dataset_size), (correct.item() / dataset_size)
-
+        return (running_loss.item()/dataset_size), (correct.item()/dataset_size)
 
 if __name__ == '__main__':
     # def cb(arg: Payload):

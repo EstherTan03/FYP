@@ -70,9 +70,9 @@ class serverMain(QWidget):
 
         # --- Right Side ---
         right = QVBoxLayout()
-        self.roi_table = QTableWidget(0, 6)
+        self.roi_table = QTableWidget(0, 5)
         self.roi_table.setHorizontalHeaderLabels(
-            ["No.", "X", "Y", "Local Score", "Class", "AI Score"]
+            ["No.", "X", "Y", "Predicted Class", "Predicted Score"]
         )
         self.roi_table.setStyleSheet("QHeaderView::section { color: white; }")
         header = self.roi_table.horizontalHeader()

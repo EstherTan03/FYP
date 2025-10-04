@@ -9,7 +9,40 @@ from PyQt6.QtWidgets import (
 )
 
 import Classification
-from trainingUI import myDL, myDL_callbacks
+from trainingUI import myDL
+
+
+def get_available_trainings():
+    if not os.path.exists("training"):
+        os.makedirs("training")
+        return []
+
+    training_names = [
+        tname for tname in os.listdir("training")
+        if os.path.isdir(os.path.join("training", tname))
+    ]
+    training_names.sort(
+        key=lambda x: os.path.getmtime(os.path.join("training", x)),
+        reverse=True
+    )
+    return training_names
+
+
+# def get_available_trainings():
+#     if not os.path.exists("training"):
+#         os.makedirs("training")
+#         return []
+#
+#     valid_trainings = []
+#     for tname in os.listdir("training"):
+#         training_path = os.path.join("training", tname)
+#         if os.path.isdir(training_path):
+#             required_files = ['model.h5', 'label_map.json']
+#             if all(os.path.exists(os.path.join(training_path, f)) for f in required_files):
+#                 valid_trainings.append(tname)
+#
+#     valid_trainings.sort(key=lambda x: os.path.getmtime(os.path.join("training", x)), reverse=True)
+#     return valid_trainings
 
 
 class EvaluationSignals(QObject):
@@ -20,9 +53,7 @@ class InferencePage(QWidget):
     def __init__(self):
         super().__init__()
 
-        self.dataset = r"C:\Users\behxi\PycharmProjects\Software\pythonProject2\Dataset"
-
-        myDL_callbacks.append(self.callback)
+        # self.dataset = r"C:\Users\behxi\PycharmProjects\Software\pythonProject2\Dataset"
 
         self.predictions_cache = []
         self.current_file_paths = []
@@ -40,8 +71,8 @@ class InferencePage(QWidget):
         training_label.setStyleSheet("font-size: 14px; color: white;")
         training_row.addWidget(training_label)
 
-        # self.training_combo.addItems(get_available_trainings())
-        self.training_combo.addItems([r"Dataset", r"Dataset2"])
+        self.training_combo.addItems(get_available_trainings())
+        # self.training_combo.addItems([r"Dataset", r"Dataset2"])
         self.training_combo.setStyleSheet("background-color: #2e2e2e; color: white; padding: 4px;")
         self.training_combo.setMinimumWidth(150)
         # self.training_combo.currentIndexChanged.connect(self.handle_training_changed)
@@ -92,7 +123,9 @@ class InferencePage(QWidget):
         layout.addWidget(scroll_area)
 
     def inference_button(self):
-        myDL.inferenceFromFile(self.dataset)
+        dataset = "training/" + self.training_combo.currentText()
+        myDL.setCallback(self.callback)
+        myDL.inferenceFromFile(dataset)
 
     def callback(self, arg: Classification.Payload):
         event = arg.event
