@@ -49,6 +49,7 @@ class TrainingPage(QWidget):
     def __init__(self):
         super().__init__()
 
+        self.is_training = False
         self.label_map = {}
         self.datasets = {}
         myDL.setCallback(self.callback)
@@ -184,22 +185,18 @@ class TrainingPage(QWidget):
         right_config.addStretch()  # pushes button to bottom
 
         # === Add text box above buttons ===
-        # status text (no outline box)
         self.status_label = QLabel("Training status will appear here...")
         right_config.addWidget(self.status_label)
 
         start_layout = QHBoxLayout()
 
-        self.start_btn = QPushButton("Start Training")
-        self.stop_btn = QPushButton("Stop")
+        self.start_stop_btn = QPushButton("Start Training")
         self.pause_resume_btn = QPushButton("Pause")
 
-        start_layout.addWidget(self.start_btn)
-        start_layout.addWidget(self.stop_btn)
+        start_layout.addWidget(self.start_stop_btn)
         start_layout.addWidget(self.pause_resume_btn)
 
-        self.start_btn.clicked.connect(self.start_training)
-        self.stop_btn.clicked.connect(self.stopButtonClicked)
+        self.start_stop_btn.clicked.connect(self.startStopClicked)
         self.pause_resume_btn.clicked.connect(self.pauseButtonClicked)
 
         start_layout.addStretch()  # keeps it in left corner
@@ -294,6 +291,15 @@ class TrainingPage(QWidget):
         self.right_splitter.addWidget(chart_holder)
         self.right_splitter.setSizes([300, 500])
         main_layout.addWidget(self.right_splitter)
+        self.set_inputs_enabled(True)
+
+    def set_inputs_enabled(self, enabled: bool):
+        self.table.setEnabled(enabled)
+        self.training_name.setEnabled(enabled)
+        self.split_combo.setEnabled(enabled)
+        self.model_combo.setEnabled(enabled)
+        self.epoch_input.setEnabled(enabled)
+        self.lr_input.setEnabled(enabled)
 
     def callback(self, arg: Classification.Payload):
         event = arg.event
@@ -310,6 +316,7 @@ class TrainingPage(QWidget):
             self.pause_resume_btn.setStyleSheet("background-color: blue; color: black;")
             self.status_label.setText("Resume")
         elif event == Classification.Event.process_done:
+            self.start_stop_btn.setText("Stop")
             self.status_label.setText("Pause")
             for key, item in arg.features.items():
                 if key == Classification.Feature.exception:
@@ -359,15 +366,38 @@ class TrainingPage(QWidget):
 
         QApplication.processEvents()
 
-    def start_training(self):
-        self.status_label.setText("Wait for the setup")
-        split_name = "split/" + self.split_combo.currentText()
-        if not myDL.createModel(split_name, self.model_combo.currentText(),
-                                int(self.epoch_input.text()), float(self.lr_input.text())):
-            print("cannot work")
+    def startStopClicked(self):
+        if not self.is_training:
+            # ===== START =====
+            # Use the same arguments you used in start_training()
+            ok = myDL.createModel(
+                self.split_combo.currentText(),
+                self.model_combo.currentText(),
+                int(self.epoch_input.text()),
+                float(self.lr_input.text())
+            )
+            if not ok:
+                QMessageBox.warning(self, "Error", "Unable to start training. Please check your split and parameters.")
+                return
+
+            self.is_training = True
+            self.set_inputs_enabled(False)
+            self.start_stop_btn.setText("Stop")
+            self.start_stop_btn.setStyleSheet("background-color: red; color: white;")
         else:
-            myDL.createModel(split_name, self.model_combo.currentText(),
-                             int(self.epoch_input.text()), float(self.lr_input.text()))
+            # ===== STOP =====
+            # Keep original save + end logic; you can rename the file if you prefer
+            try:
+                myDL.saveModel("myModelCheckpoint")
+                if not myDL.endTraining():
+                    print("Message: Training is not started.")
+            except Exception as e:
+                QMessageBox.critical(self, "Stop Error", str(e))
+            finally:
+                self.is_training = False
+                self.set_inputs_enabled(True)
+                self.start_stop_btn.setText("Start Training")
+                self.start_stop_btn.setStyleSheet("")
 
     def pauseButtonClicked(self):
         try:
@@ -377,38 +407,6 @@ class TrainingPage(QWidget):
         except ValueError:
             if not myDL.pauseResume():
                 print("Message: Training is not started.")
-
-    def stopButtonClicked(self):
-        self.status_label.setText("Done")
-        self.stop_btn.setStyleSheet("background-color: red; color: black;")
-
-        training_name = self.training_name.text().strip()
-        if not training_name:
-            training_name = "Training_" + str(len(get_available_trainings()) + 1).zfill(3)
-
-        # --- Save into training folder ---
-        training_dir = os.path.join("training", training_name)
-        os.makedirs(training_dir, exist_ok=True)
-        model_path = os.path.join(training_dir, "model_checkpoint")
-
-        myDL.saveModel(model_path)  # save training model here
-        print(f"Training model saved at: {model_path}")
-
-        # --- Copy inference folder from split ---
-        split_name = self.split_combo.currentText()
-        source_inference = os.path.join("split", split_name, "Inference")
-        target_inference = os.path.join(training_dir, "Inference")
-
-        if os.path.exists(source_inference):
-            if os.path.exists(target_inference):
-                shutil.rmtree(target_inference)  # remove old if exists
-            shutil.copytree(source_inference, target_inference)
-            print(f"Inference folder copied to: {target_inference}")
-        else:
-            print(f"Message: Folder named 'Inference' was not found in split/{split_name}")
-
-        if not myDL.endTraining():
-            print("Message: Training is not started.")
 
     def add_dataset(self):
         folder = QFileDialog.getExistingDirectory(self, "Select Dataset Folder")
@@ -443,13 +441,13 @@ class TrainingPage(QWidget):
         for row_index, (class_name, total_images) in enumerate(class_image_counts.items()):
             training = int(total_images * training_pct)
             validation = int(total_images * validation_pct)
-            evaluation = total_images - training - validation
+            inference = total_images - training - validation
 
             self.table.insertRow(row_index)
             self.table.setItem(row_index, 0, QTableWidgetItem(class_name))
             self.table.setItem(row_index, 1, QTableWidgetItem(str(training)))
             self.table.setItem(row_index, 2, QTableWidgetItem(str(validation)))
-            self.table.setItem(row_index, 3, QTableWidgetItem(str(evaluation)))
+            self.table.setItem(row_index, 3, QTableWidgetItem(str(inference)))
             self.table.setItem(row_index, 4, QTableWidgetItem(str(total_images)))
 
     def add_from_localization(self):

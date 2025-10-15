@@ -23,31 +23,30 @@ class ObjectDetector:
         self.model = None
         self.label_map = {}
         self.get_latest_model()
-        self.pred_class = None
-        self.pred_score = None
-        self.predictions = []
-
-    def callback(self, arg: Classification.Payload):
-        event = arg.event
-        features = arg.features
-
-        if event == Classification.Event.inference_result:
-            self.show_result(features)
-
-    def show_result(self, features: dict):
-        # Extract values
-        for key, item in features.items():
-            match key:
-                case Classification.Feature.pred_class:
-                    self.pred_class = item
-                case Classification.Feature.pred_score:
-                    self.pred_score = item
-
-        # Store result
-        self.predictions.append({
-            "pred_class": self.pred_class,
-            "pred_score": self.pred_score
-        })
+    #     self.predictions = []
+    #
+    # def callback(self, arg: Classification.Payload):
+    #     event = arg.event
+    #     features = arg.features
+    #
+    #     if event == Classification.Event.inference_result:
+    #         self.show_result(features)
+    #
+    # def show_result(self, features: dict):
+    #
+    #     # Extract values
+    #     for key, item in features.items():
+    #         match key:
+    #             case Classification.Feature.pred_class:
+    #                 self.pred_class = item
+    #             case Classification.Feature.pred_score:
+    #                 self.pred_score = item
+    #
+    #     # Store result
+    #     self.predictions.append({
+    #         "pred_class": self.pred_class,
+    #         "pred_score": self.pred_score
+    #     })
 
     def get_latest_model(self):
         """Load model + label_map.json + recipe.json from the recipe folder."""
@@ -121,14 +120,18 @@ class ObjectDetector:
         return True
 
     def detect_and_crop_with_scores(self, image_path):
-        myDL.setCallback(self.callback)
-        """Return list of (x,y,w,h, local_score, label, ai_score)."""
+        # myDL.setCallback(self.callback)
+
+        """Return list of (x, y, w, h, pred_class, pred_score) for THIS image."""
         print(f"imgp: {image_path}")
         print(f"crpp: {crop_path}")
 
         img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            print("[WARN] image not found or unreadable")
+            return []
+
         final_rois = []
-        roi_map = {}
 
         # --- Load recipe params ---
         if os.path.exists(recipe_path):
@@ -145,26 +148,34 @@ class ObjectDetector:
         height = int(data.get("height", -1))
         aspect_min = float(data.get("aspect_min", -1))
         aspect_max = float(data.get("aspect_max", -1))
-        pad = int(data.get("pad", -1))
 
-        # --- Load crop template ---
+        # --- Template match (with guards) ---
         template_img = cv2.imread(crop_path, cv2.IMREAD_GRAYSCALE)
+        if template_img is None:
+            print("[WARN] template not found")
+            return []
+        th, tw = template_img.shape[:2]
+        H, W = img.shape[:2]
+        if th > H or tw > W:
+            print("[WARN] template bigger than image; skip")
+            return []
+
         res = cv2.matchTemplate(img, template_img, cv2.TM_CCOEFF_NORMED)
 
-        # --- Find candidate matches ---
-        locations = np.where(res >= threshold)
-        scores = res[locations]
-        boxes = [(x, y, width, height, scores[i])
-                 for i, (y, x) in enumerate(zip(*locations))]
+        # --- Candidates ---
+        ys, xs = np.where(res >= threshold)
+        scores = res[ys, xs]
+        boxes = [(int(x), int(y), width, height, float(scores[i]))
+                 for i, (y, x) in enumerate(zip(ys, xs))]
         boxes.sort(key=lambda b: b[4], reverse=True)
 
-        # --- Apply NMS ---
+        # --- IoU NMS + aspect checks ---
         kept = []
-        for x, y, w, h, score in boxes:
+        for x, y, w, h, sc in boxes:
             if w < width or h < height:
                 continue
-            aspect_ratio = w / h
-            if aspect_ratio < aspect_min or aspect_ratio > aspect_max:
+            ar = w / float(h) if h > 0 else 0.0
+            if ar < aspect_min or ar > aspect_max:
                 continue
 
             box = np.array([x, y, x + w, y + h])
@@ -175,60 +186,59 @@ class ObjectDetector:
                     keep = False
                     break
             if keep:
-                kept.append((box[0], box[1], box[2], box[3], score))
+                kept.append((box[0], box[1], box[2], box[3], sc))
 
-        # --- Convert to ROI format ---
-        rois = [(int(x1), int(y1), int(x2 - x1), int(y2 - y1), round(score, 3))
-                for (x1, y1, x2, y2, score) in kept]
+        # --- Convert + filter ---
+        rois = [(int(x1), int(y1), int(x2 - x1), int(y2 - y1), round(sc, 3))
+                for (x1, y1, x2, y2, sc) in kept]
         filtered_rois = [r for r in rois if r[4] >= min_score]
 
-        if filtered_rois:
-            roi_map[image_path] = filtered_rois
-        print(f"kept2 : {kept}")
+        if not filtered_rois:
+            print("[DBG] No ROIs after filtering.")
+            return final_rois
 
-        # --- Classify each ROI ---
-        for i, (x1, y1, x2, y2, local_score) in enumerate(kept):
+        # --- Map THIS image to its per-image prediction via loader order ---
+        folder = os.path.dirname(image_path)
 
-            if self.model is not None:
-                try:
-                    # Input size
-                    target_w, target_h = self.input_size
+        try:
+            # pred_scores, pred_classes, ordered_files = myDL.inferenceFromFile2(folder)
+            pred_scores, pred_classes, ordered_files = myDL.inferenceFromFile2(r"Runtime")
+            print(f"[INFO] pred_scores: {pred_scores}")
+            print(f"[INFO] pred_classes: {pred_classes}")
+            print(f"[INFO] ordered_files: {ordered_files}")
+        except ValueError:
+            # Fallback if your inferenceFromFile2 doesn’t return files (yet)
+            pred_scores, pred_classes = myDL.inferenceFromFile2(folder)
+            exts = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
+            ordered_files = [os.path.join(folder, f) for f in os.listdir(folder)
+                             if f.lower().endswith(exts)]
+            # Lexicographic sort (matches ImageFolder default in single-class folder)
+            ordered_files.sort(key=lambda p: os.path.basename(p).lower())
 
-                    # Crop + resize
-                    crop = img[y1:y2, x1:x2]
-                    if crop.size == 0:
-                        raise ValueError("empty crop")
-                    crop_resized = cv2.resize(crop, (target_w, target_h))
+        path_norm = os.path.normpath(image_path)
+        files_norm = [os.path.normpath(p) for p in ordered_files]
+        try:
+            idx = files_norm.index(path_norm)
+        except ValueError:
+            bname = os.path.basename(path_norm)
+            idx = next((i for i, p in enumerate(files_norm) if os.path.basename(p) == bname), -1)
 
-                    # Normalize for PyTorch (0-1, add channel dimension)
-                    crop_resized = crop_resized.astype("float32") / 255.0
-                    crop_resized = np.expand_dims(crop_resized, axis=0)  # (1,H,W)
-                    crop_resized = np.expand_dims(crop_resized, axis=0)  # (1,1,H,W) for grayscale
+        if 0 <= idx < min(len(pred_scores), len(pred_classes)):
+            img_score = float(pred_scores[idx])
+            img_class = str(pred_classes[idx])
+        else:
+            img_score, img_class = 0.0, "Unknown"
 
-                    # Convert to tensor
-                    tensor = torch.from_numpy(crop_resized).to(torch.float32)
-                    with torch.no_grad():
-                        logits = self.model(tensor)  # forward pass
-                        probs = F.softmax(logits, dim=1)[0].cpu().numpy()
+        # --- Plain for-loop: attach THIS image's (class, score) to each ROI row ---
+        for (x, y, w, h, _local) in filtered_rois:
+            # clamp to image bounds to avoid drawing/cropping crashes later
+            x = max(0, min(x, W - 1))
+            y = max(0, min(y, H - 1))
+            w = max(1, min(w, W - x))
+            h = max(1, min(h, H - y))
+            final_rois.append((x, y, w, h, img_class, img_score))
 
-                    class_idx = int(np.argmax(probs))
-                    ai_score = float(np.max(probs))
-                    label = self.label_map.get(str(class_idx), "Unknown")
-                    ai_score = round(ai_score, 2)
-
-                    print(f"[DEBUG] ROI {i}: class_idx={class_idx}, label={label}, ai_score={ai_score}, probs={probs}")
-
-                    # ✅ Only allow A or B labels
-                    allowed_labels = {"A", "B"}
-                    if label not in allowed_labels:
-                        continue
-
-                except Exception as e:
-                    print(f"[WARN] predict failed for ROI {i}: {e}")
-
-            final_rois.append((x1, y1, width, height, self.pred_class, self.pred_score))
-            print(f"final : {final_rois}")
-
+        print(f"[DBG] candidates={len(boxes)} kept_after_nms={len(kept)} final={len(filtered_rois)}")
         return final_rois
 
 
@@ -286,7 +296,7 @@ class ShowResult(QWidget):
         super().__init__()
         self.detector = ObjectDetector()  # ✅ new instance
         self.viewer = ImageViewer()
-        self.thumbnail = ThumbnailWidget()
+        self.thumbnail = ThumbnailWidget(self)
         self.roi_map = {}
         self.viewer.roiClicked.connect(self.on_image_clicked)
         self.setup_ui()
@@ -430,8 +440,8 @@ class ImageViewer(QGraphicsView):
 class ThumbnailWidget(QWidget, FileSystemEventHandler):
     refreshSignal = pyqtSignal()
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent=None):
+        super().__init__(parent)
         FileSystemEventHandler.__init__(self)
         self.path = None
         self.filename = []
