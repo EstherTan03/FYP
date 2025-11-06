@@ -5,7 +5,6 @@ from functools import partial
 import cv2
 import numpy as np
 import torch
-import torch.nn.functional as F
 from PyQt6.QtCore import Qt, pyqtSignal, QPointF
 from PyQt6.QtGui import QPixmap, QImage
 from PyQt6.QtWidgets import QWidget, QPushButton, QHBoxLayout, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, \
@@ -13,8 +12,8 @@ from PyQt6.QtWidgets import QWidget, QPushButton, QHBoxLayout, QGraphicsView, QG
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
-import Classification
 from generate_datasetUI import recipe_dir
+
 from trainingUI import myDL
 
 
@@ -22,82 +21,83 @@ class ObjectDetector:
     def __init__(self):
         self.model = None
         self.label_map = {}
-        self.get_latest_model()
-    #     self.predictions = []
-    #
-    # def callback(self, arg: Classification.Payload):
-    #     event = arg.event
-    #     features = arg.features
-    #
-    #     if event == Classification.Event.inference_result:
-    #         self.show_result(features)
-    #
-    # def show_result(self, features: dict):
-    #
-    #     # Extract values
-    #     for key, item in features.items():
-    #         match key:
-    #             case Classification.Feature.pred_class:
-    #                 self.pred_class = item
-    #             case Classification.Feature.pred_score:
-    #                 self.pred_score = item
-    #
-    #     # Store result
-    #     self.predictions.append({
-    #         "pred_class": self.pred_class,
-    #         "pred_score": self.pred_score
-    #     })
+        self.model_path = None
+        self.label_path = None
+        self.recipe_path = None
+        self.crop_path = None
+        self.get_latest_model(load_now=True)
 
-    def get_latest_model(self):
-        """Load model + label_map.json + recipe.json from the recipe folder."""
-        global model_path, label_path, recipe_path, crop_path
+    def _latest_recipe_dir(self) -> str | None:
+        """Return the most recent recipe directory."""
         try:
-            recipes = recipe_dir()  # fixed recipe directory
+            d = recipe_dir()
+            if d and os.path.isdir(d):
+                return d
+        except Exception:
+            pass
+        root = os.path.join(os.getcwd(), "recipe")
+        if not os.path.isdir(root):
+            return None
+        subs = [os.path.join(root, s) for s in os.listdir(root)
+                if os.path.isdir(os.path.join(root, s))]
+        if not subs:
+            return None
+        subs.sort(key=os.path.getctime, reverse=True)
+        return subs[0]
+
+    def get_latest_model(self, load_now=False):
+        """Load model + label_map.json + recipe.json from the recipe folder."""
+        try:
+            self.recipe_dir_path = self._latest_recipe_dir()
+            if not self.recipe_dir_path:
+                print("[WARN] No recipe directory found")
+                return
 
             # Define expected files inside the recipe folder
-            model_path = "myModelCheckpoint.pth"
-            label_path = os.path.join(recipes, "label_map.json")
-            recipe_path = os.path.join(recipes, "recipe.json")
-            crop_path = os.path.join(recipes, "crop.bmp")
+            self.model_path = os.path.join(self.recipe_dir_path, "myModelCheckpoint.pth")
+            self.label_path = os.path.join(self.recipe_dir_path, "label_map.json")
+            self.recipe_path = os.path.join(self.recipe_dir_path, "recipe.json")
+            self.crop_path = os.path.join(self.recipe_dir_path, "crop.bmp")
 
             # Validate
             missing = []
-            for f in [model_path, label_path, recipe_path, crop_path]:
+            for f in [self.model_path, self.label_path, self.recipe_path, self.crop_path]:
                 if not os.path.exists(f):
                     missing.append(f)
             if missing:
                 print(f"[WARN] Missing files: {missing}")
             else:
-                print(f"[INFO] Loaded recipe setup from {recipes}")
+                print(f"[INFO] Loaded recipe setup from {self.recipe_dir_path}")
 
-            self.latest_model(model_path, label_path)
+            if load_now:
+               self.latest_model()
 
         except Exception as e:
             print(f"[ERROR] get_latest_model failed: {e}")
             return
 
-    def latest_model(self, model_path, label_path):
+    def latest_model(self):
         # --- Load model (PyTorch .pth) ---
-        if os.path.exists(model_path):
+        if os.path.exists(self.model_path):
             try:
-                checkpoint = torch.load(model_path, map_location="cpu")
+                checkpoint = torch.load(self.model_path, map_location="cpu")
                 if hasattr(self, "model") and self.model is not None:
                     self.model.load_state_dict(checkpoint)
                     self.model.eval()
-                    print(f"[INFO] Loaded model weights from: {model_path}")
+                    print(f"[INFO] Loaded model weights from: {self.model_path}")
                 else:
                     print("[WARN] self.model is not defined, weights loaded but not assigned")
             except Exception as e:
-                print(f"[WARN] Failed to load model '{model_path}': {e}")
+                print(f"[WARN] Failed to load model '{self.model_path}': {e}")
                 self.model = None
         else:
             print("[WARN] Model checkpoint not found")
             self.model = None
 
         # --- Load label map from latest recipe ---
-        if os.path.exists(label_path):
+        if os.path.exists(self.label_path):
             try:
-                with open(label_path, "r") as f:
+                with open(self.label_path, "r") as f:
                     lm = json.load(f)
                 if isinstance(lm, dict) and "class_labels" in lm:
                     labels = lm["class_labels"]
@@ -109,22 +109,20 @@ class ObjectDetector:
                 else:
                     self.label_map = {}
             except Exception as e:
-                print(f"[WARN] Failed to read label_map '{label_path}': {e}")
+                print(f"[WARN] Failed to read label_map '{self.label_path}': {e}")
                 self.label_map = {}
         else:
             print("[WARN] label_map.json not found in latest recipe")
             self.label_map = {}
 
-        # print(f"[INFO] Using recipe: {latest_recipe}")
         print(f"[INFO] Label map keys: {list(self.label_map.keys())[:10]}")
         return True
 
     def detect_and_crop_with_scores(self, image_path):
-        # myDL.setCallback(self.callback)
 
         """Return list of (x, y, w, h, pred_class, pred_score) for THIS image."""
         print(f"imgp: {image_path}")
-        print(f"crpp: {crop_path}")
+        print(f"crpp: {self.crop_path}")
 
         img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
         if img is None:
@@ -134,8 +132,8 @@ class ObjectDetector:
         final_rois = []
 
         # --- Load recipe params ---
-        if os.path.exists(recipe_path):
-            with open(recipe_path, "r") as f:
+        if os.path.exists(self.recipe_path):
+            with open(self.recipe_path, "r") as f:
                 data = json.load(f)
         else:
             print("[WARN] No recipe.json found")
@@ -150,10 +148,11 @@ class ObjectDetector:
         aspect_max = float(data.get("aspect_max", -1))
 
         # --- Template match (with guards) ---
-        template_img = cv2.imread(crop_path, cv2.IMREAD_GRAYSCALE)
+        template_img = cv2.imread(self.crop_path, cv2.IMREAD_GRAYSCALE)
         if template_img is None:
             print("[WARN] template not found")
             return []
+
         th, tw = template_img.shape[:2]
         H, W = img.shape[:2]
         if th > H or tw > W:
@@ -201,7 +200,6 @@ class ObjectDetector:
         folder = os.path.dirname(image_path)
 
         try:
-            # pred_scores, pred_classes, ordered_files = myDL.inferenceFromFile2(folder)
             pred_scores, pred_classes, ordered_files = myDL.inferenceFromFile2(r"Runtime")
             print(f"[INFO] pred_scores: {pred_scores}")
             print(f"[INFO] pred_classes: {pred_classes}")
@@ -316,7 +314,6 @@ class ShowResult(QWidget):
         self.roi_table.setHorizontalHeaderLabels(
             ["No.", "X", "Y", "Predicted Class", "Predicted Score"]
         )
-        self.roi_table.setStyleSheet("QHeaderView::section { color: white; }")
         header = self.roi_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.roi_table.verticalHeader().setVisible(False)
@@ -355,7 +352,7 @@ class ShowResult(QWidget):
         )
 
         for i, (x, y, w, h, pred_class, pred_score) in enumerate(rois):
-            # 🔹 Safely cast NumPy scalars to Python
+            # Safely cast NumPy scalars to Python
             x = int(x)
             y = int(y)
 
@@ -493,7 +490,7 @@ class ThumbnailWidget(QWidget, FileSystemEventHandler):
         for file in os.listdir(self.path):
             if file.lower().endswith((".png", ".jpg", ".jpeg", ".bmp")):
                 self.filename.append(file)
-        # sort newest last -> newest first (if you prefer newest first reverse)
+        # sort newest last -> the newest first (if you prefer newest first reverse)
         self.filename.sort(key=lambda f: os.path.getmtime(os.path.join(self.path, f)), reverse=False)
 
         for i in range(1, 6):

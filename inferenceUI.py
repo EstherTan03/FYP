@@ -7,43 +7,32 @@ from PyQt6.QtWidgets import (
     QLabel, QComboBox, QPushButton,
     QMessageBox, QScrollArea, QGridLayout, QFrame
 )
+from PyQt6.QtCore import QTimer
 
 import Classification
+
 from trainingUI import myDL
 
+from functional_testing import _export_inference_report
 
 def get_available_trainings():
     if not os.path.exists("training"):
         os.makedirs("training")
         return []
 
-    training_names = [
-        tname for tname in os.listdir("training")
-        if os.path.isdir(os.path.join("training", tname))
-    ]
-    training_names.sort(
-        key=lambda x: os.path.getmtime(os.path.join("training", x)),
-        reverse=True
-    )
-    return training_names
+    # Get all training folders with their creation times
+    trainings = []
+    for f in os.listdir("training"):
+        training_path = os.path.join("training", f)
+        if os.path.isdir(training_path):
+            ctime = os.path.getctime(training_path)
+            trainings.append((f, ctime))
 
+    # Sort by creation time (newest first)
+    trainings.sort(key=lambda x: x[1], reverse=True)
 
-# def get_available_trainings():
-#     if not os.path.exists("training"):
-#         os.makedirs("training")
-#         return []
-#
-#     valid_trainings = []
-#     for tname in os.listdir("training"):
-#         training_path = os.path.join("training", tname)
-#         if os.path.isdir(training_path):
-#             required_files = ['model.h5', 'label_map.json']
-#             if all(os.path.exists(os.path.join(training_path, f)) for f in required_files):
-#                 valid_trainings.append(tname)
-#
-#     valid_trainings.sort(key=lambda x: os.path.getmtime(os.path.join("training", x)), reverse=True)
-#     return valid_trainings
-
+    # Return just the sorted names
+    return [t[0] for t in trainings]
 
 class EvaluationSignals(QObject):
     update_display = pyqtSignal(str)
@@ -52,8 +41,6 @@ class EvaluationSignals(QObject):
 class InferencePage(QWidget):
     def __init__(self):
         super().__init__()
-
-        # self.dataset = r"C:\Users\behxi\PycharmProjects\Software\pythonProject2\Dataset"
 
         self.predictions_cache = []
         self.current_file_paths = []
@@ -68,14 +55,12 @@ class InferencePage(QWidget):
 
         training_row = QHBoxLayout()
         training_label = QLabel("Select Training:")
-        training_label.setStyleSheet("font-size: 14px; color: white;")
+        training_label.setStyleSheet("font-size: 14px; ")
         training_row.addWidget(training_label)
 
         self.training_combo.addItems(get_available_trainings())
-        # self.training_combo.addItems([r"Dataset", r"Dataset2"])
-        self.training_combo.setStyleSheet("background-color: #2e2e2e; color: white; padding: 4px;")
+        self.training_combo.setStyleSheet(" padding: 4px;")
         self.training_combo.setMinimumWidth(150)
-        # self.training_combo.currentIndexChanged.connect(self.handle_training_changed)
         training_row.addWidget(self.training_combo)
         training_row.addStretch()
 
@@ -83,7 +68,6 @@ class InferencePage(QWidget):
 
         controls = QHBoxLayout()
         class_label = QLabel("Filter by class:")
-        class_label.setStyleSheet("color: white;")
         controls.addWidget(class_label)
 
         self.update_class_selector()
@@ -95,11 +79,10 @@ class InferencePage(QWidget):
         inf_button = QPushButton("Inference Images")
         inf_button.setStyleSheet("""
             QPushButton {
-                background-color: #0078D7;
-                color: white;
                 padding: 8px 16px;
                 border-radius: 4px;
                 min-width: 120px;
+                background-color: #0078D7;
             }
             QPushButton:hover {
                 background-color: #106EBE;
@@ -121,11 +104,26 @@ class InferencePage(QWidget):
 
         scroll_area.setWidget(image_container)
         layout.addWidget(scroll_area)
+        self.last_trainings = get_available_trainings()
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.timeout.connect(self.auto_refresh_trainings)
+        self.refresh_timer.start(5000)  # check every 5 seconds
+
+    def auto_refresh_trainings(self):
+        current = get_available_trainings()
+        if current != self.last_trainings:  # only refresh if changed
+            self.training_combo.clear()
+            self.training_combo.addItems(current)
+            self.last_trainings = current
+            print("🔁 Training list refreshed automatically.")
 
     def inference_button(self):
-        dataset = "training/" + self.training_combo.currentText()
+        self.dataset = "training/" + self.training_combo.currentText()
         myDL.setCallback(self.callback)
-        myDL.inferenceFromFile(dataset)
+        myDL.inferenceFromFile(self.dataset)
+
+        # immediately export confusion_matrix.png + csv + json
+        _export_inference_report(self.dataset)
 
     def callback(self, arg: Classification.Payload):
         event = arg.event
@@ -171,35 +169,44 @@ class InferencePage(QWidget):
         self.grid_layout.addWidget(card_widget, row, col)
 
     def create_prediction_frame(self, file_name, label, pred_class, pred_score):
+        # OUTER CARD WITH BORDER
         frame = QFrame()
+        frame.setObjectName("card")
+        frame.setStyleSheet("""
+            #card {
+                border: 2px solid black;
+                border-radius: 10px;
+                background-color: white;
+            }
+            /* ensure inner widgets have NO borders */
+            #card QLabel, #card QFrame {
+                border: none;
+                background: transparent;
+            }
+        """)
         frame.setFixedSize(180, 220)
-        # frame.setStyleSheet("""
-        #     QFrame {
-        #         border: 2px solid black;
-        #         border-radius: 10px;   /* rounded corners */
-        #         background-color: white;
-        #     }
-        # """)
 
         layout = QVBoxLayout(frame)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
 
-        # --- Show Image ---
+        # Image (no inner frame)
         if file_name and os.path.exists(file_name):
-            pixmap = QPixmap(file_name)
-            pixmap = pixmap.scaled(120, 120, Qt.AspectRatioMode.KeepAspectRatio,
-                                   Qt.TransformationMode.SmoothTransformation)
-            img_label = QLabel()
+            pixmap = QPixmap(file_name).scaled(
+                120, 120,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            img_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
             img_label.setPixmap(pixmap)
-            img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.addWidget(img_label)
+            layout.addWidget(img_label, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        # --- Show Info ---
-        lbl_label = QLabel(f"Class: {label}")
-        lbl_pred = QLabel(f"Predicted: {pred_class}")
-        lbl_score = QLabel(f"Confidence: {pred_score:.2f}")
+        # Info (plain labels, no borders)
+        lbl_label = QLabel(f"Class: {label}", alignment=Qt.AlignmentFlag.AlignCenter)
+        lbl_pred = QLabel(f"Predicted: {pred_class}", alignment=Qt.AlignmentFlag.AlignCenter)
+        lbl_score = QLabel(f"Confidence: {pred_score:.2f}", alignment=Qt.AlignmentFlag.AlignCenter)
 
         for w in (lbl_label, lbl_pred, lbl_score):
-            w.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(w)
 
         frame.setLayout(layout)
@@ -262,3 +269,4 @@ class InferencePage(QWidget):
                 if col >= 6:
                     col = 0
                     row += 1
+

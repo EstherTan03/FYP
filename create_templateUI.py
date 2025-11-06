@@ -1,5 +1,4 @@
 import json
-import sys
 import os
 import gc
 from contextlib import contextmanager
@@ -99,9 +98,6 @@ class CreateTemplate(QMainWindow):
         widget = QWidget(self)
         self.setCentralWidget(widget)
         widget.setLayout(main_layout)
-
-        # show the window
-        # self.show()
 
         self.updater = ImageUpdater()
         self.updater.updateImageSignal.connect(self.viewer.updateImage)
@@ -204,8 +200,6 @@ class MyTable(QTableWidget):
         self.verticalHeader().setDefaultSectionSize(20)
         # Make columns stretch to fit the table width
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        # Force horizontal header text color to black
-        self.setStyleSheet("QHeaderView::section { color: white; }")
         # Make table height fit to total_height
         total_height = self.horizontalHeader().height()
         for row in range(self.rowCount()):
@@ -468,7 +462,6 @@ class ImageViewer(QGraphicsView):
         except Exception as e:
             print(e)
 
-    # All the event is like spaghetti, how to clean up?
     def mouseMoveEvent(self, event):
         if (scenePos := self.getScenePos(event.pos())) is not None:
             self.updateLabel(scenePos)
@@ -496,10 +489,6 @@ class ImageViewer(QGraphicsView):
 
         menu = QMenu(self)
 
-        # action_save_image = QAction("Save Image", self)
-        # action_save_image.triggered.connect(lambda: saveImage())
-        #
-        # menu.addAction(action_save_image)
         menu.exec(event.globalPosition().toPoint())  # Blocking call
 
     def leftClickEvent(self, event):

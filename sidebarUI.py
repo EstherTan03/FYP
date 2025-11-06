@@ -17,7 +17,6 @@ def create_sidebar(callback):
             ("Generate Dataset", "localization_generate")
         ]),
         ("3 Classification", [
-            ("Create Class and Split", "classification"),
             ("Training and Validation", "training"),
             ("Inference", "inference")
         ]),
@@ -29,14 +28,14 @@ def create_sidebar(callback):
     for section_title, sub_items in sections:
         header = QLabel(section_title)
         header.setFont(QFont('Arial', 10, QFont.Weight.Bold))
-        header.setStyleSheet("color: #ddd; padding-top: 10px;")
+        header.setStyleSheet("color: #000; padding-top: 10px;")  # ← black header text
         sidebar.addWidget(header)
 
         for text, key in sub_items:
             btn = QPushButton(f"   {text}")  # Indented sub-button
             btn.setStyleSheet("""
                 QPushButton {
-                    color: #aaa;
+                    color: #000;   
                     font-size: 13px;
                     padding: 4px 0;
                     background: none;
@@ -44,7 +43,7 @@ def create_sidebar(callback):
                     text-align: left;
                 }
                 QPushButton:hover {
-                    color: #fff;
+                    color: #0078d7;  
                     text-decoration: underline;
                 }
             """)

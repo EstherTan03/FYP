@@ -467,7 +467,7 @@ class GenerateDataset(QWidget):
 
         title = QLabel("Localization Page")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet("font-size: 16px; color: white; padding: 10px;")
+        title.setStyleSheet("font-size: 16px; padding: 10px;")
         right_panel.addWidget(title)
 
         self.folder_label.setStyleSheet("color: lightgray; font-size: 12px; padding-top: 5px;")
@@ -484,7 +484,6 @@ class GenerateDataset(QWidget):
         param_table.verticalHeader().setVisible(False)
         param_table.horizontalHeader().setStretchLastSection(True)
         param_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        param_table.setStyleSheet("QHeaderView::section { color: white; }")
 
         param_table.resizeRowsToContents()
 
@@ -519,7 +518,6 @@ class GenerateDataset(QWidget):
         self.roi_table.verticalHeader().setVisible(False)
         self.roi_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.roi_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.roi_table.setStyleSheet("QHeaderView::section { color: white; }")
 
         self.roi_table.cellClicked.connect(self.on_roi_row_selected)
 
@@ -579,7 +577,6 @@ class GenerateDataset(QWidget):
             QMessageBox.warning(self, "Invalid Input", "Please enter valid numeric values.")
             return
 
-        # self.match_threshold = threshold
         match_all_templates(
             self.thumbnail, self.roi_map, template_img, threshold, iou_thresh, min_score, width, height, aspect_min,
             aspect_max)

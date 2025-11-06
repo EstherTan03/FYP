@@ -4,25 +4,39 @@ import random
 import shutil
 
 from PyQt6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, QDateTime
 from PyQt6.QtGui import QPainter, QColor
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QComboBox, QSpinBox, QDoubleSpinBox, QSplitter, QTableWidget, QHeaderView,
     QGridLayout, QFileDialog, QMessageBox, QTableWidgetItem
 )
-
+import NVD
 from generate_datasetUI import get_current_session_folder, recipe_dir
 
 import Classification
 
 myDL = Classification.MyDeepLearning()
 
+
 def get_available_trainings():
     if not os.path.exists("training"):
         os.makedirs("training")
         return []
-    return [f for f in os.listdir("training") if os.path.isdir(os.path.join("training", f))]
+
+    # Get all training folders with their creation times
+    trainings = []
+    for f in os.listdir("training"):
+        training_path = os.path.join("training", f)
+        if os.path.isdir(training_path):
+            ctime = os.path.getctime(training_path)
+            trainings.append((f, ctime))
+
+    # Sort by creation time (newest first)
+    trainings.sort(key=lambda x: x[1], reverse=True)
+
+    # Return just the sorted names
+    return [t[0] for t in trainings]
 
 
 def get_available_splits():
@@ -53,7 +67,9 @@ class TrainingPage(QWidget):
         self.label_map = {}
         self.datasets = {}
         myDL.setCallback(self.callback)
-
+        NVD.NVD(callback=self.metric_cb)
+        self.perf_log_path = None
+        self._perf_header_written = False
         self.training_name = None
         self.right_splitter = None
 
@@ -61,8 +77,6 @@ class TrainingPage(QWidget):
         self.epochs = []
         self.train_loss_values = []
         self.valid_loss_values = []
-
-        self.setStyleSheet("background-color: #1e1e1e; color: white;")
 
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
@@ -82,7 +96,6 @@ class TrainingPage(QWidget):
         # Split name
         self.split_name_field = QLineEdit(self.get_next_split_name())
         self.split_name_field.setReadOnly(True)
-        self.split_name_field.setStyleSheet("background-color: #2e2e2e; color: white;")
 
         top_layout = QHBoxLayout()
         top_layout.addWidget(QLabel("Split Name"))
@@ -101,22 +114,6 @@ class TrainingPage(QWidget):
         self.table.setHorizontalHeaderLabels(["Class Name", "Training", "Validation", "Inference", "Total"])
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table.setStyleSheet("""
-                    QHeaderView::section {
-                        background-color: #444;
-                        color: white;
-                        padding: 4px;
-                        font-weight: bold;
-                        border: 1px solid #222;
-                    }
-                    QTableWidget {
-                        gridline-color: #666;
-                        background-color: #2e2e2e;
-                        color: white;
-                        selection-background-color: #444;
-                        selection-color: white;
-                    }
-                """)
         left_config.addWidget(self.table)
 
         # Create split
@@ -132,7 +129,6 @@ class TrainingPage(QWidget):
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel("Training Name:"))
         self.training_name = QLineEdit("Training_" + str(len(get_available_trainings()) + 1).zfill(3))
-        self.training_name.setStyleSheet("background-color: #252526; color: white;")
         name_row.addWidget(self.training_name)
         right_config.addLayout(name_row)
 
@@ -142,7 +138,6 @@ class TrainingPage(QWidget):
         self.split_combo = QComboBox()
         self.split_combo.addItems(get_available_splits())
         # self.split_combo.addItems([r"Dataset", r"Dataset2"])
-        self.split_combo.setStyleSheet("background-color: #252526; color: white;")
         split_row.addWidget(self.split_combo)
         right_config.addLayout(split_row)
 
@@ -152,7 +147,6 @@ class TrainingPage(QWidget):
         self.model_combo = QComboBox()
         self.model_combo.addItems([name[0] + name[1:] for name in Classification.Model.names])
         # self.model_combo.addItems(["mobileNetV3", "efficientNetV2"])
-        self.model_combo.setStyleSheet("background-color: #252526; color: white;")
         model_row.addWidget(self.model_combo)
         right_config.addLayout(model_row)
 
@@ -183,10 +177,6 @@ class TrainingPage(QWidget):
 
         # place in left_config at bottom-left
         right_config.addStretch()  # pushes button to bottom
-
-        # === Add text box above buttons ===
-        self.status_label = QLabel("Training status will appear here...")
-        right_config.addWidget(self.status_label)
 
         start_layout = QHBoxLayout()
 
@@ -249,11 +239,10 @@ class TrainingPage(QWidget):
         legend_layout = QVBoxLayout(legend_widget)
         legend_layout.setContentsMargins(0, 10, 10, 0)
         legend_layout.setSpacing(5)
+
         legend_widget.setStyleSheet("""
-            background-color: rgba(255, 255, 255, 0);
-            border-radius: 5px;
-            color: black;
-        """)
+                    border-radius: 5px;
+                """)
 
         # Training key
         train_row = QWidget()
@@ -307,22 +296,44 @@ class TrainingPage(QWidget):
 
         if event == Classification.Event.training_results:
             self.plot_chart(features)
-            self.status_label.setText("Training...")
         elif event == Classification.Event.training_paused:
             self.pause_resume_btn.setText("Resume")
             self.pause_resume_btn.setStyleSheet("background-color: yellow; color: black;")
         elif event == Classification.Event.training_resumed:
             self.pause_resume_btn.setText("Pause")
             self.pause_resume_btn.setStyleSheet("background-color: blue; color: black;")
-            self.status_label.setText("Resume")
         elif event == Classification.Event.process_done:
             self.start_stop_btn.setText("Stop")
-            self.status_label.setText("Pause")
             for key, item in arg.features.items():
                 if key == Classification.Feature.exception:
                     print(f"Message: {item}")
                 elif key == Classification.Feature.path:
                     print(f"Path: {item}")
+
+    def metric_cb(self, arg):
+        features = arg.features
+        for key, value in features.items():
+            match key:
+                case 'sm':
+                    print(f"GPU SM: {value}%")
+                case 'mem':
+                    print(f"GPU Mem: {value}%")
+
+            # --- write simple CSV log while training is active ---
+            if self.is_training and self.perf_log_path:
+                try:
+                    ts = QDateTime.currentMSecsSinceEpoch() / 1000.0
+                    if (not self._perf_header_written) or (not os.path.exists(self.perf_log_path)):
+                        with open(self.perf_log_path, "w", encoding="utf-8") as f:
+                            f.write("timestamp,sm,mem\n")
+                        self._perf_header_written = True
+
+                    sm_val = value if key == 'sm' else ''
+                    mem_val = value if key == 'mem' else ''
+                    with open(self.perf_log_path, "a", encoding="utf-8") as f:
+                        f.write(f"{ts},{sm_val},{mem_val}\n")
+                except Exception:
+                    pass
 
     def plot_chart(self, features: dict):
         epoch = None
@@ -368,14 +379,19 @@ class TrainingPage(QWidget):
 
     def startStopClicked(self):
         if not self.is_training:
-            # ===== START =====
-            # Use the same arguments you used in start_training()
+            # === START ===
             ok = myDL.createModel(
-                self.split_combo.currentText(),
+                "split/" + self.split_combo.currentText(),
                 self.model_combo.currentText(),
                 int(self.epoch_input.text()),
                 float(self.lr_input.text())
             )
+            # prepare performance log under training/<Training_xxx>/perf_log.csv
+            train_dir = os.path.join("training", self.training_name.text().strip())
+            os.makedirs(train_dir, exist_ok=True)
+            self.perf_log_path = os.path.join(train_dir, "perf_log.csv")
+            self._perf_header_written = False
+
             if not ok:
                 QMessageBox.warning(self, "Error", "Unable to start training. Please check your split and parameters.")
                 return
@@ -384,20 +400,90 @@ class TrainingPage(QWidget):
             self.set_inputs_enabled(False)
             self.start_stop_btn.setText("Stop")
             self.start_stop_btn.setStyleSheet("background-color: red; color: white;")
+
         else:
-            # ===== STOP =====
-            # Keep original save + end logic; you can rename the file if you prefer
-            try:
-                myDL.saveModel("myModelCheckpoint")
-                if not myDL.endTraining():
-                    print("Message: Training is not started.")
-            except Exception as e:
-                QMessageBox.critical(self, "Stop Error", str(e))
-            finally:
-                self.is_training = False
-                self.set_inputs_enabled(True)
-                self.start_stop_btn.setText("Start Training")
-                self.start_stop_btn.setStyleSheet("")
+            # === STOP ===
+            print("🟥 Stopping training...")
+
+            if not myDL.endTraining():
+                print("⚠️ Training is not started or already ended.")
+            else:
+                print("🧠 Training stop signal sent.")
+
+                # ✅ Wait until training thread ends cleanly
+                if hasattr(myDL, "thread") and myDL.thread and myDL.thread.is_alive():
+                    print("⏳ Waiting for training thread to finish...")
+                    myDL.thread.join()
+                    print("✅ Training thread ended.")
+
+            # ✅ Only now, save the model
+            print("💾 Attempting to save model...")
+            save_ok = myDL.saveModel("myModelCheckpoint")
+
+            if save_ok:
+                training_dir = os.path.join("training", self.training_name.text().strip())
+                os.makedirs(training_dir, exist_ok=True)
+
+                # === Move model ===
+                # gets where Python program is currently running
+                src_path = os.path.join(os.getcwd(), "myModelCheckpoint.pth")
+                training_path = os.path.join(training_dir, "myModelCheckpoint.pth")
+
+                try:
+                    if os.path.exists(src_path):
+                        shutil.move(src_path, training_path)
+                        print(f"✅ Model moved to: {training_path}")
+                    else:
+                        print("⚠️ Model file not found after saving.")
+                except Exception as e:
+                    print(f"❌ Error moving model: {e}")
+
+                # === Copy model to recipe folder ===
+                latest_path = recipe_dir()
+                os.makedirs(latest_path, exist_ok=True)
+                recipe_path = os.path.join(latest_path, "myModelCheckpoint.pth")
+
+                try:
+                    if os.path.exists(training_path):
+                        shutil.copy(training_path, recipe_path)
+                        print(f"📦 Model also copied to recipe folder: {recipe_path}")
+                    else:
+                        print("⚠️ Model not found in training folder, cannot copy to recipe.")
+                except Exception as e:
+                    print(f"❌ Error copying model to recipe folder: {e}")
+
+            #  Copy folder from split to training folder
+            folders_to_copy = ["Train", "Validate", "Inference"]
+
+            split_name = self.split_combo.currentText()
+            split_dir = os.path.join("split", split_name)
+
+            for folder in folders_to_copy:
+                src_folder = os.path.join(split_dir, folder)
+                dst_folder = os.path.join(training_dir, folder)
+                try:
+                    if os.path.exists(src_folder):
+                        # If destination exists, remove it first
+                        if os.path.exists(dst_folder):
+                            shutil.rmtree(dst_folder)
+                        shutil.copytree(src_folder, dst_folder)
+                        print(f"📁 Copied '{folder}' folder to: {dst_folder}")
+                    else:
+                        print(f"⚠️ '{folder}' folder not found in split directory.")
+                except Exception as e:
+                    print(f"❌ Error copying '{folder}' folder: {e}")
+            else:
+                print("⚠️ Model save failed.")
+
+            # close perf logging
+            self.perf_log_path = None
+            self._perf_header_written = False
+
+            # === Reset UI ===
+            self.is_training = False
+            self.set_inputs_enabled(True)
+            self.start_stop_btn.setText("Start Training")
+            self.start_stop_btn.setStyleSheet("")
 
     def pauseButtonClicked(self):
         try:
@@ -481,6 +567,25 @@ class TrainingPage(QWidget):
             QMessageBox.warning(self, "Missing Data", "No dataset found. Please add a dataset before splitting.")
             return
 
+        # block if just have one class
+        class_count = sum(1 for _, imgs in self.label_map.items() if imgs)
+        if class_count < 2:
+            QMessageBox.warning(
+                self,
+                "Cannot Create Split",
+                "Only one dataset/class detected. Please add at least two classes with images before splitting."
+            )
+            return
+        # block if any class has fewer than 2 images
+        for cls, imgs in self.label_map.items():
+            if len(imgs) < 2:
+                QMessageBox.warning(
+                    self,
+                    "Insufficient Images",
+                    f"Class '{cls}' has fewer than 2 images. Add more images before splitting."
+                )
+                return
+
         split_name = self.split_name_field.text()
         output_root = os.path.join("split", split_name)
         training_pct = 70 / 100
@@ -530,7 +635,7 @@ class TrainingPage(QWidget):
         self.split_name_field.setText(self.get_next_split_name())  # update for next split
         self.split_combo.clear()
         self.split_combo.addItems(get_available_splits())
-        self.split_combo.setCurrentText(split_name)  # optionally select the one just created
+        self.split_combo.setCurrentText(split_name)  # select the one just created
 
     def get_next_split_name(self):
         split_dir = "split"

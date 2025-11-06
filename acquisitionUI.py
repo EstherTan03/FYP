@@ -1,4 +1,3 @@
-import sys
 import os
 import gc
 from contextlib import contextmanager
@@ -21,31 +20,29 @@ from PyQt6.QtWidgets import (
     QGraphicsLineItem,
     QTableWidget, QHeaderView, QTableWidgetItem, QFileDialog, QMenu, QSizePolicy
 )
-from PyQt6.QtGui import QPixmap, QImage, QColor, QPen
+from PyQt6.QtGui import QPixmap, QImage, QColor, QPen, QAction
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QPointF, QLineF, QRectF, QPoint
 import numpy as np
-# import gxipy as gx
-import threading
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 import time
-
+import GXCamera
 
 class AcquisitionPage(QMainWindow):
-    connectedSignal = pyqtSignal(tuple)
 
     def __init__(self):
         super().__init__()
-        # self.device_manager = gx.DeviceManager()
-        self.cam = None
 
         # Labels
         self.cameraName = QLabel("Camera:")
-        self.cameraName.setFixedHeight(20)  # Fix height to prevent this widget use up all space
+        self.cameraName.setFixedHeight(20)      # Fix height to prevent this widget use up all space
         self.cameraStatus = QLabel("Status:")
-        self.cameraStatus.setFixedHeight(20)  # Fix height to prevent this widget use up all space
+        self.cameraStatus.setFixedHeight(20)    # Fix height to prevent this widget use up all space
         self.labelX = QLabel("X: 0")
         self.labelY = QLabel("Y: 0")
+        self.labelR = QLabel("R: 0")
+        self.labelG = QLabel("G: 0")
+        self.labelB = QLabel("B: 0")
 
         # Buttons
         self.button0 = QPushButton('Single Acquisition', clicked=self.singleAcquisition)
@@ -76,6 +73,9 @@ class AcquisitionPage(QMainWindow):
         toolbox.addWidget(button2)
         toolbox.addWidget(self.labelX)
         toolbox.addWidget(self.labelY)
+        toolbox.addWidget(self.labelR)
+        toolbox.addWidget(self.labelG)
+        toolbox.addWidget(self.labelB)
 
         # Create Left Panel Layout
         left_panel = QVBoxLayout()
@@ -105,16 +105,10 @@ class AcquisitionPage(QMainWindow):
         self.setCentralWidget(widget)
         widget.setLayout(main_layout)
 
-        # show the window
-        # self.show()
 
-        self.updater = ImageUpdater()
-        self.updater.updateImageSignal.connect(self.viewer.updateImage)
-        self.updater.doneSignal.connect(self.stopAcquisition)
-        self.connectedSignal.connect(self.updateStatus)
-
-        # thread = threading.Thread(target=self.autoConnectCamera, daemon=True)
-        # thread.start()
+        self.myCamera = GXCamera.MyCamera(self.cameraEvent) # Provide a callback
+        self.myCamera.connectDevice()
+        # self.myCamera.receivedSignal.connect(self.cameraParser)
 
     def drawRectangle(self):
         if self.viewer.drawingStep == 0:
@@ -124,166 +118,61 @@ class AcquisitionPage(QMainWindow):
         folder_path = QFileDialog.getExistingDirectory(self, "Select a folder")
         if folder_path:
             self.thumbnail.updatePath(folder_path)
+            # print(folder_path)
 
     def continuousAcquisition(self):
-        #if self.cam is not None:   # Checking this is not thread safe, instance deleted in another thread
-        text = self.cameraStatus.text()
-        status = text.replace("Status: ", "")
-        if status == "Connected":
-            if self.button3.isChecked():  # Start
-                self.cam.stream_on()
-                dataStream = self.cam.data_stream[0]
-                self.updater.run(dataStream)
-                self.button3.setText('Stop Acquisition')
-                self.button0.setEnabled(False)
-                self.button1.setEnabled(False)
-            else:  # Stop
-                self.updater.stop()
-                self.button3.setText('Start Acquisition')
-        else:
-            return
+        if self.button3.isChecked():  # Start
+            self.myCamera.captureContinuously()
+        else:  # Stop
+            self.myCamera.stopCapture()
 
     def singleAcquisition(self):
-        text = self.cameraStatus.text()
-        status = text.replace("Status: ", "")
-        if status == "Connected":
-            def returnOne():
-                return 1
+        self.myCamera.captureOnce()
 
-            self.cam.stream_on()
-            dataStream = self.cam.data_stream[0]
-            self.updater.runUntil(dataStream, function=returnOne, condition=1)
-            self.button3.setEnabled(False)
-            self.button1.setEnabled(False)
-        else:
-            return
-
-    def stopAcquisition(self, status):
-        if not status:
-            # stop data acquisition
-            self.cam.stream_off()
-            self.button3.setEnabled(True)
-            self.button0.setEnabled(True)
-            self.button1.setEnabled(True)
-            # Read from camera
-            remote_device_feature = self.cam.get_remote_device_feature_control()
-            result = self.readCameraFeature(remote_device_feature, ["ExpectedGrayValue", "ExposureTime"])
-            self.table2.setContent({"Gray Value": result[0], "Exposure Time": result[1]})
-            print("Stream off")
+    def cameraEvent(self, arg: GXCamera.Payload):
+        event = arg.event
+        features = arg.features
+        if event == GXCamera.Event.update_image:
+            image = features[GXCamera.Feature.CameraImage]
+            self.viewer.updateImage(image)
+        elif event == GXCamera.Event.update_camera_status:
+            cam_status = features[GXCamera.Feature.CameraStatus]
+            cam_id = features[GXCamera.Feature.CameraID]
+            self.cameraStatus.setText(f"Status: {cam_status}")
+            self.cameraName.setText(f"Camera: {cam_id}")
+        elif event == GXCamera.Event.update_exposure_par:
+            exposure_par = {}
+            for key, value in features.items():
+                exposure_par[key.name] = value
+            self.table2.setContent(exposure_par)
 
     def autoExposure(self):
-        text = self.cameraStatus.text()
-        status = text.replace("Status: ", "")
-        if status == "Connected" and self.viewer.selectedROI is not None:
-            self.button3.setEnabled(False)
-            self.button0.setEnabled(False)
+        if self.viewer.selectedROI is not None:
+            item = self.table2.getContent(get_input=False)
+            if GXCamera.Feature.ExpectedGrayValue.name in item:
+                g = item[GXCamera.Feature.ExpectedGrayValue.name]
+                x, y, w, h = self.viewer.selectedROI.getOffset(x_div=8, y_div=2, w_div=16, h_div=2)
+                self.myCamera.autoExpose(x, y, w, h, int(g))
+        pass
 
-            # ROI = Items[self.viewer.selectedROI] # Use method getSceneItem(index) instead
-            x, y, w, h = self.viewer.selectedROI.getOffset(x_div=8, y_div=2, w_div=16, h_div=2)
-
-            remote_device_feature = self.cam.get_remote_device_feature_control()
-
-            content = self.table2.getContent()
-            if (value := content.get("Gray Value")) is not None:
-                expectedGrayValue = int(value)
-            else:
-                result = self.readCameraFeature(remote_device_feature, ["ExpectedGrayValue"])
-                expectedGrayValue = int(result[0])
-
-            try:
-                # Reset OffsetX, OffsetY
-                self.writeCameraFeature(remote_device_feature, ["AAROIOffsetX", "AAROIOffsetY"], [0, 0])
-                # Set Parameters
-                self.writeCameraFeature(remote_device_feature, ["AAROIWidth", "AAROIHeight", "ExpectedGrayValue"],
-                                        [w, h, expectedGrayValue])
-                self.writeCameraFeature(remote_device_feature, ["AAROIOffsetX", "AAROIOffsetY"], [x, y])
-                self.writeCameraFeature(remote_device_feature, ["ExposureAuto"], ["Once"])
-            except ValueError as e:
-                print(e)
-            else:
-                def autoExposureDone():
-                    result = self.readCameraFeature(remote_device_feature, ["ExposureAuto"])
-                    return result[0]
-
-                self.cam.stream_on()
-                dataStream = self.cam.data_stream[0]
-                self.updater.runUntil(dataStream, function=autoExposureDone, condition="Off")
-
-    @staticmethod
-    def readCameraFeature(remote_device_feature, string_list):
-        result_list = []
-        gxFeature = GxFeatureDict()
-
-        for string in string_list:
-            if remote_device_feature.is_implemented(string):
-                if remote_device_feature.is_readable(string):
-                    try:
-                        if gxFeature.getType(string) == "int":
-                            result_list.append(remote_device_feature.get_int_feature(string).get())
-                        elif gxFeature.getType(string) == "enum":
-                            # Enum type return in a tuple, discard the first element
-                            result_str, result = remote_device_feature.get_enum_feature(string).get()
-                            result_list.append(result)
-                        elif gxFeature.getType(string) == "float":
-                            result_list.append(remote_device_feature.get_float_feature(string).get())
-                        else:
-                            raise ValueError(f"{gxFeature.getType(string)} is invalid.")
-                    except Exception as e:
-                        raise ValueError(f"{e}")
-                else:
-                    raise ValueError(f"{string} is not readable.")
-            else:
-                raise ValueError(f"{string} is not implemented.")
-        return result_list
-
-    @staticmethod
-    def writeCameraFeature(remote_device_feature, string_list, input_list):
-        gxFeature = GxFeatureDict()
-
-        for index in range(len(string_list)):
-            string = string_list[index]
-            input = input_list[index]
-            if remote_device_feature.is_implemented(string):
-                if remote_device_feature.is_writable(string):
-                    try:
-                        if gxFeature.getType(string) == "int":
-                            remote_device_feature.get_int_feature(string).set(int(input))
-                        elif gxFeature.getType(string) == "enum":
-                            remote_device_feature.get_enum_feature(string).set(input)
-                        else:
-                            raise ValueError(f"{gxFeature.getType(string)} is invalid.")
-                    except Exception as e:
-                        raise ValueError(f"{e}")
-                else:
-                    raise ValueError(f"{string} is not writable.")
-            else:
-                raise ValueError(f"{string} is not implemented.")
-
-    def updateStatus(self, status):
-        self.cameraName.setText(f"Camera: {status[0]}")
-        self.cameraStatus.setText(f"Status: {status[1]}")
-        if status[1] == "Connected":
-            # Read from camera
-            remote_device_feature = self.cam.get_remote_device_feature_control()
-            result = self.readCameraFeature(remote_device_feature, ["ExpectedGrayValue", "ExposureTime"])
-            self.table2.setContent({"Gray Value": result[0], "Exposure Time": result[1]})
-        else:
-            self.table2.setContent({})
-
-    def updateLabel(self, scenePos):
+    def updateLabel(self, scenePos, color):
         x = int(scenePos.x())
         y = int(scenePos.y())
         self.labelX.setText(f"X: {x}")
         self.labelY.setText(f"Y: {y}")
+        self.labelR.setText(f"R: {color.red()}")
+        self.labelG.setText(f"G: {color.green()}")
+        self.labelB.setText(f"B: {color.blue()}")
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Enter:
             if self.viewer.selectedROI is not None:
                 content = self.table1.getContent()
-                # print(content)
                 self.viewer.selectedROI.setCoordinate(content)
                 self.table1.setContent(self.viewer.selectedROI.getCoordinate())
-
+            if items := self.table2.getContent():
+                # Got some logical problem here
+                self.table2.setContent(items)
 
 class MyTable(QTableWidget):
     def __init__(self, row):
@@ -293,8 +182,6 @@ class MyTable(QTableWidget):
         self.verticalHeader().setDefaultSectionSize(20)
         # Make columns stretch to fit the table width
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        # Force horizontal header text color to white
-        self.setStyleSheet("QHeaderView::section { color: white; }")
         # Make table height fit to total_height
         total_height = self.horizontalHeader().height()
         for row in range(self.rowCount()):
@@ -303,12 +190,13 @@ class MyTable(QTableWidget):
         self.setFixedHeight(total_height)
         # Make column 1 & 2 read-only
         for row in range(self.rowCount()):
-            for col in range(0, 2):
+            for col in range(0,2):
                 item = QTableWidgetItem()
                 item.setFlags(item.flags() ^ Qt.ItemFlag.ItemIsEditable)
                 self.setItem(row, col, item)
 
-    def setContent(self, dictionary, dm=2):
+    # Got some logical problem here
+    def setContent(self, dictionary: dict, dm=2):
         if bool(dictionary):  # Set new text to table
             # print(dictionary)
             for row, (key, value) in enumerate(dictionary.items()):
@@ -335,17 +223,20 @@ class MyTable(QTableWidget):
                         item.setText("")
                         self.setItem(row, col, item)
 
-    def getContent(self):
+    def getContent(self, get_input=True):
         dictionary = {}
+        if get_input:
+            col = 2
+        else:
+            col = 1
         for row in range(self.rowCount()):
             if (item0 := self.item(row, 0)) is not None \
-                    and (item2 := self.item(row, 2)) is not None:
+            and (item2 := self.item(row, col)) is not None:
                 if item2.text() != "":
                     dictionary[item0.text()] = item2.text()
                     item2.setText("")
-                    self.setItem(row, 2, item2)
+                    self.setItem(row, col, item2)
         return dictionary
-
 
 class ThumbnailWidget(QWidget, FileSystemEventHandler):
     refreshSignal = pyqtSignal()
@@ -368,7 +259,7 @@ class ThumbnailWidget(QWidget, FileSystemEventHandler):
             if i == 0:  # First button
                 button.clicked.connect(lambda: self.changeMultiplier(increment=False))
                 button.setText("Previous")
-            elif i == 6:  # Last button
+            elif i == 6: # Last button
                 button.clicked.connect(lambda: self.changeMultiplier(increment=True))
                 button.setText("Next")
             else:
@@ -387,13 +278,13 @@ class ThumbnailWidget(QWidget, FileSystemEventHandler):
         self.updateImage = updateImage
 
     def updatePath(self, path):
-        if path != self.path:  # Change of path
+        if path != self.path:   # Change of path
             self.path = path
 
             # Restart observer
             if self.observer.is_alive():
                 self.observer.stop()
-                self.observer.join()  # This is equivalent to thread.join(), a blocking call
+                self.observer.join()    # This is equivalent to thread.join(), a blocking call
                 del self.observer
                 gc.collect()
                 self.observer = Observer()
@@ -402,7 +293,7 @@ class ThumbnailWidget(QWidget, FileSystemEventHandler):
             self.observer.schedule(self, path=self.path, recursive=False)
             self.observer.start()
 
-            while not self.observer.is_alive():  # Wait observer to run
+            while not self.observer.is_alive(): # Wait observer to run
                 time.sleep(0.1)
             # print("Observer has started.")
 
@@ -421,7 +312,7 @@ class ThumbnailWidget(QWidget, FileSystemEventHandler):
         for i in range(1, layout.count() - 1):
             button = cast(QPushButton, layout.itemAt(i).widget())
             count = layout.count() - 2
-            filename_index = count * self.multiplier + i - 1
+            filename_index = count*self.multiplier + i - 1
             if len(self.filename) > filename_index:
                 button.setText(self.filename[filename_index])
             else:
@@ -430,8 +321,8 @@ class ThumbnailWidget(QWidget, FileSystemEventHandler):
     def buttonAction(self):
         clicked_button = cast(QPushButton, self.sender())
         if clicked_button.text() != "":
-            qPixmap = QPixmap(self.path + "/" + clicked_button.text())
-            self.updateImage(qPixmap)
+            image = QImage(self.path + "/" + clicked_button.text())
+            self.updateImage(image)
 
     def changeMultiplier(self, increment):
         if increment:
@@ -458,64 +349,6 @@ class ThumbnailWidget(QWidget, FileSystemEventHandler):
     def getPath(self):
         return self.path
 
-
-class ImageUpdater(QObject):
-    updateImageSignal = pyqtSignal(QPixmap)
-    doneSignal = pyqtSignal(bool)
-
-    def __init__(self):
-        super().__init__()
-        self.dataStream = None
-        self.function = None
-        self.condition = None
-
-        self.running = False
-        self.thread = threading.Thread(target=self.updateImageContinuously, daemon=True)
-        self.thread.start()
-
-    def updateImageContinuously(self):
-        while True:
-            if self.running:
-                raw_image = self.dataStream.get_image()
-                pixmap = self.convertRawToQPixmap(raw_image)
-                self.updateImageSignal.emit(pixmap)
-
-                if self.function is not None and self.condition is not None:
-                    if self.function() == self.condition:
-                        self.running = False
-                        self.doneSignal.emit(self.running)
-            else:
-                time.sleep(0.1)  # Idling
-
-    def run(self, dataStream):
-        def returnOne():
-            return 1
-
-        self.dataStream = dataStream
-        self.function = returnOne
-        self.condition = 0
-        self.running = True
-
-    def runUntil(self, dataStream, function=None, condition=None):
-        if function is not None and condition is not None:
-            self.dataStream = dataStream
-            self.function = function
-            self.condition = condition
-            self.running = True
-
-    def stop(self):
-        # self.running = False  # Got error, thread abruptly stopped
-        self.condition = 1
-
-    @staticmethod
-    def convertRawToQPixmap(raw_image):
-        numpy_image = raw_image.get_numpy_array()
-        # h,w,c = numpy_image.shape   # Only 2 outputs are returned instead of 3 for Mono image
-        h, w = numpy_image.shape
-        qImage = QImage(numpy_image.data, w, h, w, QImage.Format.Format_Grayscale8)
-        return QPixmap(qImage)
-
-
 class ImageViewer(QGraphicsView):
     def __init__(self):
         super().__init__()
@@ -524,6 +357,7 @@ class ImageViewer(QGraphicsView):
         # These 2 items are referencing self.scene
         self.selectedROI = None
         self.pixmapItem = QGraphicsPixmapItem(self.createImageFromArray())
+        self.isUpdating = False
 
         # These are delegates
         self.updateLabel = None
@@ -538,7 +372,7 @@ class ImageViewer(QGraphicsView):
         self.setScene(self.scene)
         self.setMouseTracking(True)  # Enable mouse tracking
 
-        # self.show()
+        self.show()
 
     def setDelegates(self, updateLabel, updateTable, getPath):
         self.updateLabel = updateLabel
@@ -553,12 +387,12 @@ class ImageViewer(QGraphicsView):
             scale_y = self.transform().m22()  # Vertical scale
         except Exception as e:
             print(e)
-        # print(f"Scale factors - X: {scale_x}, Y: {scale_y}")
+        #print(f"Scale factors - X: {scale_x}, Y: {scale_y}")
 
-    # All the event is like spaghetti, how to clean up?
     def mouseMoveEvent(self, event):
-        if (scenePos := self.getScenePos(event.pos())) is not None:
-            self.updateLabel(scenePos)
+        if (pixel_info := self.getScenePos(event.pos())) is not None:
+            scenePos, color = pixel_info
+            self.updateLabel(scenePos, color)
             if self.drawingStep == 2 and self.selectedROI is not None:
                 self.selectedROI.setRect(scenePos)
                 self.updateTable(self.selectedROI.getCoordinate())
@@ -583,23 +417,24 @@ class ImageViewer(QGraphicsView):
 
         menu = QMenu(self)
 
-        # action_save_image = QAction("Save Image", self)
-        # action_save_image.triggered.connect(lambda: saveImage())
-        #
-        # menu.addAction(action_save_image)
+        action_save_image = QAction("Save Image", self)
+        action_save_image.triggered.connect(lambda: saveImage())
+
+        menu.addAction(action_save_image)
         menu.exec(event.globalPosition().toPoint())  # Blocking call
 
     def leftClickEvent(self, event):
-        if (scenePos := self.getScenePos(event.pos())) is not None:
-            if self.drawingStep == 0:  # Selection event
+        if (pixel_info := self.getScenePos(event.pos())) is not None:
+            scenePos, color = pixel_info
+            if self.drawingStep == 0:   # Selection event
                 with self.getPointerROI(scenePos) as ROI:
-                    if ROI is None:  # Pointed on empty space
+                    if ROI is None: # Pointed on empty space
                         print("pointed on empty space")
                         self.removeSelection()
                         self.updateTable({})
-                    elif ROI is self.selectedROI:  # Pointed on same ROI
+                    elif ROI is self.selectedROI:   # Pointed on same ROI
                         print("pointed on same ROI")
-                    elif ROI is not None and ROI is not self.selectedROI:  # Pointed on different ROI
+                    elif ROI is not None and ROI is not self.selectedROI:   # Pointed on different ROI
                         print("Pointed on different ROI")
                         self.removeSelection()
                         self.selectedROI = ROI
@@ -607,26 +442,44 @@ class ImageViewer(QGraphicsView):
                         self.updateTable(self.selectedROI.getCoordinate())
                     del ROI
                     gc.collect()
-            elif self.drawingStep == 1:  # Drawing first point
+            elif self.drawingStep == 1: # Drawing first point
                 self.removeSelection()
                 self.selectedROI = RectangleROI(scenePos)
                 self.scene.addItem(self.selectedROI)
                 self.updateTable(self.selectedROI.getCoordinate())
                 self.drawingStep = 2
-            elif self.drawingStep == 2:
-                self.drawingStep = 0  # Terminate the drawing process
+            elif self.drawingStep == 2: self.drawingStep = 0    # Terminate the drawing process
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Delete and self.drawingStep == 0:
             if self.selectedROI is not None:
-                self.scene.removeItem(self.selectedROI)  # Need to be careful here
-                del self.selectedROI  # Remove referencing
+                self.scene.removeItem(self.selectedROI) # Need to be careful here
+                del self.selectedROI    # Remove referencing
                 gc.collect()
                 self.selectedROI = None
                 self.updateTable({})
 
-    def updateImage(self, pixmap: QPixmap):
+    def updateImage(self, image: QImage, fps=50):
+        # target_time = 1/fps
+        # print(f"Target time: {target_time}")
+        #
+        # if not self.isUpdating:
+        #     self.isUpdating = True
+        #     start_time = time.time()
+        pixmap = QPixmap.fromImage(image)  # this conversion only can be done on UI thread
         self.pixmapItem.setPixmap(pixmap)  # Update the pixmap
+        #     stop_time = time.time()
+        #     elapsed_time = stop_time - start_time
+        #     print(f"elapsed time: {elapsed_time}")
+        #     if elapsed_time < target_time:
+        #         diff = target_time - elapsed_time
+        #         print(f"diff: {diff}")
+        #         time.sleep(diff)
+        #     self.isUpdating = False
+        # else:
+        #     print("Dump frame")
+
+        # print(f"Elapsed time: {elapsed_time} seconds.")
 
     def removeSelection(self):
         if self.selectedROI is not None:  # Remove old reference
@@ -636,11 +489,17 @@ class ImageViewer(QGraphicsView):
             gc.collect()
             self.selectedROI = None
 
-    def getScenePos(self, coordinate: QPoint) -> QPointF | None:
+    def getScenePos(self, coordinate: QPoint):
         scenePos = self.mapToScene(coordinate)  # Convert view coordinates to scene coordinates
         if self.pixmapItem is not None:
             if self.pixmapItem.contains(scenePos):  # Ensure the point is within the image
-                return scenePos
+                pixmap = self.pixmapItem.pixmap()
+                image = pixmap.toImage()
+                pixel_value = image.pixel(scenePos.toPoint())
+                color = QColor(pixel_value)
+                # print(f"r: {color.red()}, g: {color.green()}, b: {color.blue()}")
+
+                return scenePos, color
             else:
                 return None
         else:
@@ -694,7 +553,6 @@ class ImageViewer(QGraphicsView):
         # Convert QImage to QPixmap
         return QPixmap.fromImage(qImageColor)
 
-
 class RectangleROI(QGraphicsItem):
     def __init__(self, scenePos):
         super().__init__()
@@ -711,8 +569,8 @@ class RectangleROI(QGraphicsItem):
     def getOffset(self, x_div=1, y_div=1, w_div=1, h_div=1):
         rect = self.rectItem.rect()
 
-        offsetX = rect.center().x() - rect.width() / 2
-        offsetY = rect.center().y() - rect.height() / 2
+        offsetX = rect.center().x() - rect.width()/2
+        offsetY = rect.center().y() - rect.height()/2
 
         offsetX = round(offsetX / int(x_div)) * int(x_div)
         offsetY = round(offsetY / int(y_div)) * int(y_div)
@@ -752,13 +610,13 @@ class RectangleROI(QGraphicsItem):
 
     def setRect(self, scenePos):
         coordinate1 = [int(scenePos.x()), int(scenePos.y())]
-        x, y, w, h = self.rectify(self.coordinate0, coordinate1)
+        x,y,w,h = self.rectify(self.coordinate0, coordinate1)
 
         rect = QRectF(x, y, w, h)
         self.updateOverlay(rect)
 
     def updateOverlay(self, rect):
-        line1, line2 = self.calculateLine(rect)
+        line1,line2 = self.calculateLine(rect)
         self.rectItem.setRect(rect)
         self.line1.setLine(line1)
         self.line2.setLine(line2)
@@ -775,8 +633,8 @@ class RectangleROI(QGraphicsItem):
             return False
 
     def setColor(self, r=0, g=0, b=0):
-        self.rectItem.setBrush(QColor(r, g, b, 50))
-        pen = QPen(QColor(r, g, b))
+        self.rectItem.setBrush(QColor(r,g,b,50))
+        pen = QPen(QColor(r,g,b))
         pen.setWidthF(0.5)
         self.rectItem.setPen(pen)
         self.line1.setPen(pen)
@@ -784,13 +642,13 @@ class RectangleROI(QGraphicsItem):
 
     @staticmethod
     def calculateLine(rect):
-        p1 = rect.center() + QPointF(-3, 0)
-        p2 = rect.center() + QPointF(3, 0)
-        line1 = QLineF(p1, p2)
+        p1 = rect.center() + QPointF(-3,0)
+        p2 = rect.center() + QPointF(3,0)
+        line1 = QLineF(p1,p2)
 
-        p3 = rect.center() + QPointF(0, -3)
-        p4 = rect.center() + QPointF(0, 3)
-        line2 = QLineF(p3, p4)
+        p3 = rect.center() + QPointF(0,-3)
+        p4 = rect.center() + QPointF(0,3)
+        line2 = QLineF(p3,p4)
 
         return line1, line2
 
@@ -804,53 +662,37 @@ class RectangleROI(QGraphicsItem):
             if h >= 0:
                 startX = coordinate0[0]
                 startY = coordinate0[1]
-                if w < 3:
-                    width = 3
-                else:
-                    width = w + 1
-                if h < 3:
-                    height = 3
-                else:
-                    height = h + 1
+                if w < 3: width = 3
+                else: width = w + 1
+                if h < 3: height = 3
+                else: height = h + 1
                 return startX, startY, width, height
             else:
                 h = abs(h)
-                if w < 3:
-                    width = 3
-                else:
-                    width = w + 1
-                if h < 3:
-                    height = 3
-                else:
-                    height = h + 1
+                if w < 3: width = 3
+                else: width = w + 1
+                if h < 3: height = 3
+                else: height = h + 1
                 startX = coordinate0[0]
                 startY = coordinate0[1] - height + 1
                 return startX, startY, width, height
         else:
             if h >= 0:
                 w = abs(w)
-                if w < 3:
-                    width = 3
-                else:
-                    width = w + 1
-                if h < 3:
-                    height = 3
-                else:
-                    height = h + 1
+                if w < 3: width = 3
+                else: width = w + 1
+                if h < 3: height = 3
+                else: height = h + 1
                 startX = coordinate0[0] - width + 1
                 startY = coordinate0[1]
                 return startX, startY, width, height
             else:
                 h = abs(h)
                 w = abs(w)
-                if w < 3:
-                    width = 3
-                else:
-                    width = w + 1
-                if h < 3:
-                    height = 3
-                else:
-                    height = h + 1
+                if w < 3: width = 3
+                else: width = w + 1
+                if h < 3: height = 3
+                else: height = h + 1
                 startX = coordinate0[0] - width + 1
                 startY = coordinate0[1] - height + 1
                 return startX, startY, width, height
@@ -862,18 +704,3 @@ class RectangleROI(QGraphicsItem):
 
     def paint(self, painter, option, widget=None):
         pass
-
-
-# Temporary solution
-class GxFeatureDict:
-    def __init__(self):
-        self.featureDict = {"AAROIHeight": "int",
-                            "AAROIWidth": "int",
-                            "AAROIOffsetX": "int",
-                            "AAROIOffsetY": "int",
-                            "ExpectedGrayValue": "int",
-                            "ExposureAuto": "enum",
-                            "ExposureTime": "float"}
-
-    def getType(self, feature):
-        return self.featureDict[feature]
